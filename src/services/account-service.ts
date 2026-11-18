@@ -1,5 +1,5 @@
 import { drizzle } from 'drizzle-orm/d1';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { oneTimeTokens } from '../db/schema';
 import type { Env, Project, User } from '../types';
@@ -399,6 +399,26 @@ export class AccountService {
   }
 
   /**
+   * The account's one-time links go with the account.
+   *
+   * A confirmation link, a reset link and an address-change link all sit in the same table, and all of them
+   * carry the member's address. The member asked for the account to be gone, so these go too. The links are
+   * matched by the account and by the address, because an address-change link carries the new address and the
+   * account's own one-time links carry the old one.
+   */
+  private async removeAccountTokens(env: Env, projectId: string, user: User): Promise<void> {
+    const db = drizzle(env.DB);
+    await db
+      .delete(oneTimeTokens)
+      .where(
+        and(
+          eq(oneTimeTokens.projectId, projectId),
+          or(eq(oneTimeTokens.userId, user.id), eq(oneTimeTokens.email, user.email))
+        )
+      );
+  }
+
+  /**
    * End the grant at Apple, without ever claiming that it ended when it did not.
    *
    * The revocation may not block the caller: when Apple cannot be reached the way in still comes
@@ -496,6 +516,9 @@ export class AccountService {
 
     // Every way in that is not a password goes with the account.
     await providerIdentityService.removeAll(env, project.id, user.id);
+    // So do the links the account was sent: a confirmation link, a reset link, an address-change link.
+    // They carry the member's address, and the member asked for all of it to go.
+    await this.removeAccountTokens(env, project.id, user);
     await userService.removeIdentity(env, project.userTableName, user.id);
 
     await auditService.logEvent(env, {

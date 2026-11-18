@@ -374,6 +374,39 @@ describe('AccountService', () => {
       expect(identities).toHaveLength(0);
     });
 
+    it('takes the account\'s one-time tokens with it, so the address does not stay behind', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      const now = Math.floor(Date.now() / 1000);
+      // A confirmation link and a reset link that were sent before the account was deleted.
+      sqlite.prepare(
+        `INSERT INTO one_time_tokens (id, project_id, user_id, email, token_hash, token_type, expires_at, created_at)
+         VALUES ('token-confirm', 'calisthenics_care', ?, 'member@example.com', 'hash-confirm', 'confirmation', ?, ?)`
+      ).run(user.id, now + 3600, now);
+      sqlite.prepare(
+        `INSERT INTO one_time_tokens (id, project_id, user_id, email, token_hash, token_type, expires_at, created_at)
+         VALUES ('token-recovery', 'calisthenics_care', ?, 'member@example.com', 'hash-recovery', 'recovery', ?, ?)`
+      ).run(user.id, now + 3600, now);
+
+      await service.deleteAccount(env, project, user, { password: 'StrongPass1' });
+
+      const tokens = sqlite.prepare(`SELECT id FROM one_time_tokens`).all() as any[];
+      expect(tokens).toHaveLength(0);
+    });
+
+    it('leaves another member\'s link alone', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      const now = Math.floor(Date.now() / 1000);
+      sqlite.prepare(
+        `INSERT INTO one_time_tokens (id, project_id, user_id, email, token_hash, token_type, expires_at, created_at)
+         VALUES ('token-other', 'calisthenics_care', 'other-user', 'other@example.com', 'hash-other', 'recovery', ?, ?)`
+      ).run(now + 3600, now);
+
+      await service.deleteAccount(env, project, user, { password: 'StrongPass1' });
+
+      const tokens = sqlite.prepare(`SELECT id FROM one_time_tokens`).all() as any[];
+      expect(tokens.map(token => token.id)).toEqual(['token-other']);
+    });
+
     it('asks for the password when the account has one', async () => {
       const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
 
