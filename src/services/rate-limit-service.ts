@@ -3,6 +3,7 @@ import { eq, and, desc, sql } from 'drizzle-orm';
 import { authAttempts, rateLimitRules } from '../db/schema';
 import type { Env, RateLimitRule } from '../types';
 import { RateLimitError } from '../utils/errors';
+import { formatUtcTimestamp } from '../utils/helpers';
 
 /**
  * Rate Limit Service - Handles rate limiting and attempt tracking
@@ -68,13 +69,16 @@ export class RateLimitService {
     const db = drizzle(env.DB);
 
     // Calculate time window
-    const windowStart = new Date(Date.now() - rule.windowSeconds * 1000).toISOString();
+    const windowStart = formatUtcTimestamp(new Date(Date.now() - rule.windowSeconds * 1000));
 
     // Build conditions array
     const conditions = [
       eq(authAttempts.projectId, projectId),
       eq(authAttempts.success, false),
-      sql`${authAttempts.createdAt} > ${windowStart}`
+      // The stored time is written by the database as `YYYY-MM-DD HH:MM:SS`, and some rows are
+      // written in the ISO form. Both are compared in the same shape, or the window never matches
+      // and no limit ever holds.
+      sql`replace(replace(${authAttempts.createdAt}, 'T', ' '), 'Z', '') > ${windowStart}`
     ];
 
     // Apply rule-specific filters

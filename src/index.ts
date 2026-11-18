@@ -1218,8 +1218,20 @@ app.post('/api/auth/:projectId/account/link/apple', authMiddleware, async (c) =>
   const user = c.get('user');
   const body = await parseJsonBody(c);
   const data = validate(appleSignInSchema, body);
+  const ipAddress = getIpAddress(c.req.raw);
 
-  await appleService.link(c.env, project, user, data);
+  // The connecting routes are held to the same limit as the signing-in ones.
+  await rateLimitService.checkRateLimit(c.env, project.id, 'oauth', ipAddress, user.email);
+  try {
+    await appleService.link(c.env, project, user, data);
+  } catch (error) {
+    await rateLimitService.recordAttempt(
+      c.env, project.id, 'oauth', ipAddress, user.email, false, undefined,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+    throw error;
+  }
+  await rateLimitService.recordAttempt(c.env, project.id, 'oauth', ipAddress, user.email, true, user.id);
   const summary = await accountService.summary(c.env, project, user, data.deviceName);
 
   return c.json({ success: true, data: summary });
@@ -1232,11 +1244,22 @@ app.post('/api/auth/:projectId/account/link/google', authMiddleware, async (c) =
   const user = c.get('user');
   const body = await parseJsonBody(c);
   const data = validate(linkGoogleSchema, body);
+  const ipAddress = getIpAddress(c.req.raw);
 
-  const codeVerifier = await oauthService.consumeLinkAuthorization(
-    c.env, project.id, 'google', data.redirect_uri, data.state, user.id
-  );
-  await oauthService.linkProvider(c.env, project, user, 'google', data.code, data.redirect_uri, codeVerifier);
+  await rateLimitService.checkRateLimit(c.env, project.id, 'oauth', ipAddress, user.email);
+  try {
+    const codeVerifier = await oauthService.consumeLinkAuthorization(
+      c.env, project.id, 'google', data.redirect_uri, data.state, user.id
+    );
+    await oauthService.linkProvider(c.env, project, user, 'google', data.code, data.redirect_uri, codeVerifier);
+  } catch (error) {
+    await rateLimitService.recordAttempt(
+      c.env, project.id, 'oauth', ipAddress, user.email, false, undefined,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+    throw error;
+  }
+  await rateLimitService.recordAttempt(c.env, project.id, 'oauth', ipAddress, user.email, true, user.id);
   const summary = await accountService.summary(c.env, project, user);
 
   return c.json({ success: true, data: summary });
@@ -1551,17 +1574,32 @@ app.get('/api/auth/:projectId/oauth/:provider', async (c) => {
   if (intent !== undefined && intent !== 'sign_in' && intent !== 'link') throw new BadRequestError('Unknown intent');
   // A link state is bound to the account that is signed in, so it needs the access token.
   let linkUserId: string | undefined;
+  let linkUserEmail: string | undefined;
   if (intent === 'link') {
     if (provider !== 'google') throw new BadRequestError('Only Google can be connected this way');
     await authMiddleware(c, async () => {});
     linkUserId = c.get('user').id;
+    linkUserEmail = c.get('user').email;
+    // Starting a connection is held to the same limit as signing in.
+    await rateLimitService.checkRateLimit(c.env, projectId, 'oauth', getIpAddress(c.req.raw), linkUserEmail);
   }
   let browserSession = cookieValue(c.req.raw, 'oauth_session');
   if (!browserSession) {
     browserSession = crypto.randomUUID();
     c.header('Set-Cookie', `oauth_session=${encodeURIComponent(browserSession)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`);
   }
-  const result = await oauthService.startAuthorization(c.env, projectId, provider, redirectUri, browserSession, linkUserId);
+  let result;
+  try {
+    result = await oauthService.startAuthorization(c.env, projectId, provider, redirectUri, browserSession, linkUserId);
+  } catch (error) {
+    if (intent === 'link') {
+      await rateLimitService.recordAttempt(
+        c.env, projectId, 'oauth', getIpAddress(c.req.raw), linkUserEmail, false, undefined,
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+    }
+    throw error;
+  }
   return c.json({ success: true, data: result });
 });
 

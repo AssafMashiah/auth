@@ -22,6 +22,16 @@ export function getTimestamp(date: Date = new Date()): string {
 }
 
 /**
+ * A time in the shape the database writes by itself: `YYYY-MM-DD HH:MM:SS`, in UTC.
+ * Used where a time is compared with a stored column, so that both sides speak the same shape.
+ * @param date - The time to write
+ * @returns The time as `YYYY-MM-DD HH:MM:SS`
+ */
+export function formatUtcTimestamp(date: Date = new Date()): string {
+  return date.toISOString().replace('T', ' ').replace(/\.\d+Z$/, '');
+}
+
+/**
  * Check if a date has expired
  * @param expiryDate - Expiry date string (ISO format)
  * @returns True if expired

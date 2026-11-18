@@ -151,9 +151,10 @@ describe('Connecting a way in to the signed-in account', () => {
   const call = async (
     method: string,
     path: string,
-    options: { body?: any; token?: string; cookie?: string } = {},
+    options: { body?: any; token?: string; cookie?: string; ip?: string } = {},
   ) => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (options.ip) headers['CF-Connecting-IP'] = options.ip;
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
     if (options.cookie) headers.Cookie = options.cookie;
     const response = await app.fetch(
@@ -617,6 +618,137 @@ describe('Connecting a way in to the signed-in account', () => {
         expect(response.body.data.accessToken).toBeTruthy();
         expect(response.body.data.accountCreated).toBe(true);
       });
+    });
+  });
+
+  describe('rate limiting, as for the sign-in routes', () => {
+    const addRule = (ruleType: 'per_ip' | 'per_email', maxAttempts = 2) => sqlite.prepare(
+      `INSERT INTO rate_limit_rules (project_id, rule_type, window_seconds, max_attempts, block_duration_seconds, enabled)
+       VALUES (?, ?, 300, ?, 300, 1)`
+    ).run(PROJECT_ID, ruleType, maxAttempts);
+    const attempts = () => sqlite.prepare(
+      `SELECT attempt_type, email, ip_address, success, user_id FROM auth_attempts ORDER BY created_at`
+    ).all() as any[];
+    const badApple = async () => ({ ...(await appleToken()), nonce: 'a-nonce-that-does-not-match' });
+
+    it('records the Apple link attempts and blocks the IP after too many failures', async () => {
+      addRule('per_ip');
+      const token = await tokenFor('user-1', 'member@example.com');
+      const ip = '203.0.113.7';
+
+      expect((await call('POST', '/account/link/apple', { body: await badApple(), token, ip })).status).toBe(401);
+      expect((await call('POST', '/account/link/apple', { body: await badApple(), token, ip })).status).toBe(401);
+      const blocked = await call('POST', '/account/link/apple', { body: await appleToken(), token, ip });
+
+      expect(blocked.status).toBe(429);
+      expect(identities()).toEqual([]);
+      expect(attempts()).toEqual([
+        { attempt_type: 'oauth', email: 'member@example.com', ip_address: ip, success: 0, user_id: null },
+        { attempt_type: 'oauth', email: 'member@example.com', ip_address: ip, success: 0, user_id: null },
+      ]);
+      // Another address is not blocked.
+      expect((await call('POST', '/account/link/apple', { body: await appleToken(), token, ip: '203.0.113.8' })).status).toBe(200);
+      expect(attempts().at(-1)).toEqual(
+        { attempt_type: 'oauth', email: 'member@example.com', ip_address: '203.0.113.8', success: 1, user_id: 'user-1' },
+      );
+    });
+
+    it('keys a per-email rule on the signed-in account, so one member does not block another', async () => {
+      addRule('per_email');
+      insertUser('user-2', 'someone@example.com');
+      const mine = await tokenFor('user-1', 'member@example.com');
+      const theirs = await tokenFor('user-2', 'someone@example.com');
+      const ip = '203.0.113.9';
+
+      await call('POST', '/account/link/apple', { body: await badApple(), token: mine, ip });
+      await call('POST', '/account/link/apple', { body: await badApple(), token: mine, ip });
+
+      expect((await call('POST', '/account/link/apple', { body: await appleToken(), token: mine, ip })).status).toBe(429);
+      expect((await call('POST', '/account/link/apple', { body: await appleToken({ sub: 'apple-sub-2' }), token: theirs, ip })).status).toBe(200);
+    });
+
+    it('blocks the Google link after too many failures', async () => {
+      addRule('per_ip');
+      const token = await tokenFor('user-1', 'member@example.com');
+      const ip = '203.0.113.10';
+      const link = (state: string) => call('POST', '/account/link/google', {
+        body: { code: 'google-code', state, redirect_uri: REDIRECT }, token, ip,
+      });
+
+      expect((await link('not-a-state')).status).toBe(400);
+      expect((await link('not-a-state-either')).status).toBe(400);
+      const { state } = (await call('GET', `/oauth/google?redirect_uri=${encodeURIComponent(REDIRECT)}&intent=link`, { token, ip: '198.51.100.1' })).body.data;
+      const blocked = await link(state);
+
+      expect(blocked.status).toBe(429);
+      expect(identities()).toEqual([]);
+      expect(attempts().filter(row => row.ip_address === ip).map(row => row.success)).toEqual([0, 0]);
+    });
+
+    it('blocks starting a Google link after too many failures', async () => {
+      addRule('per_ip');
+      const token = await tokenFor('user-1', 'member@example.com');
+      const ip = '203.0.113.11';
+      const startLink = (redirect: string) =>
+        call('GET', `/oauth/google?redirect_uri=${encodeURIComponent(redirect)}&intent=link`, { token, ip });
+
+      expect((await startLink('https://evil.example/cb')).status).toBe(400);
+      expect((await startLink('https://evil.example/cb')).status).toBe(400);
+      expect((await startLink(REDIRECT)).status).toBe(429);
+      expect(attempts().map(row => [row.attempt_type, row.email, row.success])).toEqual([
+        ['oauth', 'member@example.com', 0],
+        ['oauth', 'member@example.com', 0],
+      ]);
+      expect(sqlite.prepare(`SELECT COUNT(*) AS count FROM oauth_authorization_states`).get()).toEqual({ count: 0 });
+    });
+  });
+
+  describe('Google sign-in through the redirect', () => {
+    it('refuses an account whose address was never confirmed, and leaves it as it was', async () => {
+      sqlite.prepare(`UPDATE ${USER_TABLE} SET email_verified = 0, password_hash = ? WHERE id = 'user-1'`)
+        .run(await hashPassword('StrongPass1'));
+      sqlite.prepare(
+        `INSERT INTO refresh_tokens (id, project_id, user_id, token_hash, expires_at, revoked)
+         VALUES ('session-1', ?, 'user-1', 'hash-1', ?, 0)`
+      ).run(PROJECT_ID, new Date(Date.now() + 86400000).toISOString());
+      googleUser = { id: 'google-sub-1', email: 'member@example.com', verified_email: true, name: 'Member' };
+      const started = await call('GET', `/oauth/google?redirect_uri=${encodeURIComponent(REDIRECT)}`, { cookie: 'oauth_session=browser-1' });
+
+      const query = new URLSearchParams({ code: 'google-code', state: started.body.data.state, redirect_uri: REDIRECT });
+      const response = await call('GET', `/oauth/google/callback?${query.toString()}`, { cookie: 'oauth_session=browser-1' });
+
+      expect(response.status).toBe(401);
+      expect(response.body.error).toMatch(/not confirmed yet/);
+      // Nothing was linked, and the account kept its password and its sessions.
+      expect(identities()).toEqual([]);
+      const account = sqlite.prepare(`SELECT email_verified, password_hash FROM ${USER_TABLE} WHERE id = 'user-1'`).get() as any;
+      expect(account.email_verified).toBe(0);
+      expect(account.password_hash).toBeTruthy();
+      const old = sqlite.prepare(`SELECT revoked FROM refresh_tokens WHERE id = 'session-1'`).get() as any;
+      expect(old.revoked).toBe(0);
+    });
+
+    it('joins a confirmed account and keeps its password and its sessions', async () => {
+      sqlite.prepare(`UPDATE ${USER_TABLE} SET password_hash = ? WHERE id = 'user-1'`).run(await hashPassword('StrongPass1'));
+      sqlite.prepare(
+        `INSERT INTO refresh_tokens (id, project_id, user_id, token_hash, expires_at, revoked)
+         VALUES ('session-1', ?, 'user-1', 'hash-1', ?, 0)`
+      ).run(PROJECT_ID, new Date(Date.now() + 86400000).toISOString());
+      googleUser = { id: 'google-sub-1', email: 'member@example.com', verified_email: true, name: 'Member' };
+      const started = await call('GET', `/oauth/google?redirect_uri=${encodeURIComponent(REDIRECT)}`, { cookie: 'oauth_session=browser-1' });
+
+      const query = new URLSearchParams({ code: 'google-code', state: started.body.data.state, redirect_uri: REDIRECT });
+      const response = await call('GET', `/oauth/google/callback?${query.toString()}`, { cookie: 'oauth_session=browser-1' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.user.id).toBe('user-1');
+      const account = sqlite.prepare(`SELECT email_verified, password_hash FROM ${USER_TABLE} WHERE id = 'user-1'`).get() as any;
+      expect(account.password_hash).toBeTruthy();
+      const old = sqlite.prepare(`SELECT revoked FROM refresh_tokens WHERE id = 'session-1'`).get() as any;
+      expect(old.revoked).toBe(0);
+      expect(identities()).toEqual([
+        { user_id: 'user-1', provider: 'google', provider_user_id: 'google-sub-1', email: 'member@example.com' },
+      ]);
     });
   });
 

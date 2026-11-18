@@ -66,14 +66,27 @@ describe('OAuth sign-in with an email that already has an account', () => {
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it('ends the password and sessions of an account whose email was never confirmed', async () => {
+  it('refuses an account whose email was never confirmed, and keeps its password and sessions', async () => {
     google({ verified_email: true });
-    vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(user({ emailVerified: false }) as any);
+    vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(user({ emailVerified: false, passwordHash: 'hash' }) as any);
     const update = vi.spyOn(userService, 'updateUser').mockResolvedValue(user() as any);
     const revoke = vi.spyOn(authService, 'revokeAllUserTokens').mockResolvedValue();
-    await callback();
-    expect(update.mock.calls[0][3]).toMatchObject({ passwordHash: '', emailVerified: true });
-    expect(revoke).toHaveBeenCalledWith(env, 'calisthenics_care', 'u1');
+
+    await expect(callback()).rejects.toThrow(/not confirmed yet/);
+
+    expect(providerIdentityService.link).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it('refuses an account that is not active', async () => {
+    google({ verified_email: true });
+    vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(user({ status: 'suspended' }) as any);
+    const link = vi.spyOn(providerIdentityService, 'link');
+
+    await expect(callback()).rejects.toThrow(/not active/);
+
+    expect(link).not.toHaveBeenCalled();
   });
 
   it('refuses when Google has not verified the email', async () => {

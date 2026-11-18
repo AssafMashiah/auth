@@ -7,7 +7,7 @@ import { userService } from './user-service';
 import { providerIdentityService } from './provider-identity-service';
 import { jwtService } from './jwt-service';
 import { authService } from './auth-service';
-import { AppError, NotFoundError, BadRequestError } from '../utils/errors';
+import { AppError, NotFoundError, BadRequestError, AuthenticationError } from '../utils/errors';
 import { accountService } from './account-service';
 import { encrypt, decrypt } from '../utils/crypto';
 import { createOAuthProviderSchema } from '../utils/validation';
@@ -258,15 +258,22 @@ export class OAuthService {
         if (!emailVerified) {
           throw new BadRequestError('Email already registered. Please login with password first.');
         }
-        // Link this sign-in to the existing account, whatever else that account already has. If its
-        // email was never confirmed, someone else may have registered it, so its password and
-        // sessions end; the mailbox owner can set a password again by reset.
-        const unconfirmed = !user.emailVerified;
+        // The address belongs to an account that never confirmed it, so anyone may have registered
+        // it. Nothing is linked, as for Apple; the member signs in with their password.
+        if (!user.emailVerified) {
+          throw new AuthenticationError(
+            'This address is not confirmed yet. Sign in with your password, confirm your address, then connect Google from your account screen.'
+          );
+        }
+        // An account that is not active must not collect a new way in.
+        if (user.status && user.status !== 'active') {
+          throw new AuthenticationError('Account is not active');
+        }
+        // Link this sign-in to the existing account, whatever else that account already has. The
+        // password and the other way in stay as they are.
         user = await userService.updateUser(env, project.userTableName, user.id, {
           emailVerified: true,
-          ...(unconfirmed ? { passwordHash: '' } : {}),
         } as any);
-        if (unconfirmed) await authService.revokeAllUserTokens(env, projectId, user.id);
         // A provider account that was deleted and made again keeps the same address and gets a new
         // id, so the account's old identity of this provider is replaced, as it always was.
         await providerIdentityService.link(env, projectId, user.id, providerName, providerId, {
