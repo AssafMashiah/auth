@@ -1,6 +1,7 @@
 import type { Env } from '../types';
 import { projectService } from './project-service';
 import { userService } from './user-service';
+import { providerIdentityService } from './provider-identity-service';
 import { jwtService } from './jwt-service';
 import { authService } from './auth-service';
 import { AuthenticationError, BadRequestError, NotFoundError } from '../utils/errors';
@@ -15,9 +16,9 @@ import { projectOAuthProviders } from '../db/schema';
  * the iPhone app from Google's OAuth flow in the system browser. Either posts
  * it here. The token is verified against Google's published keys, its
  * audience must be one of the project's OAuth client ids (`GOOGLE_AUDIENCES`),
- * and the Google `sub` maps to one account, the same column the redirect
- * OAuth flow writes. A first sign-in with an email that already has a
- * password account links to it, because Google has verified the address.
+ * and the Google `sub` maps to one account through the provider identity
+ * table. A first sign-in with an address that already has an account joins
+ * that account, because Google has verified the address.
  *
  * This exists beside the redirect flow because that flow keeps its state in a
  * cookie on this service's domain, which a browser does not send from a
@@ -157,7 +158,7 @@ export class GoogleService {
     projectId: string,
     data: { idToken: string },
     options: { now?: number; fetchKeys?: () => Promise<{ keys: Jwk[] }>; audiences?: string[]; deviceName?: string } = {},
-  ): Promise<{ user: any; accessToken: string; refreshToken: string }> {
+  ): Promise<{ user: any; accessToken: string; refreshToken: string; accountCreated: boolean }> {
     const project = await projectService.getProject(env, projectId);
     if (!project) throw new NotFoundError('Project not found');
     if (!project.enabled) throw new AuthenticationError('Project is disabled');
@@ -167,30 +168,34 @@ export class GoogleService {
     const claims = await verifyGoogleIdToken(data.idToken, audiences, options);
 
     const table = project.userTableName;
-    let user = await userService.getUserByOAuth(env, table, 'google', claims.sub);
+    let accountCreated = false;
+    let user = await providerIdentityService.findUserByProvider(env, projectId, table, 'google', claims.sub);
     if (!user) {
       if (!claims.email || !claims.emailVerified) {
         throw new AuthenticationError('Google did not share a verified email address');
       }
       const existing = await userService.getUserByEmail(env, table, claims.email);
       if (existing) {
-        if (existing.oauthProvider && existing.oauthProvider !== 'google') {
-          throw new BadRequestError('This email signs in another way. Use that method.');
-        }
-        user = await userService.updateUser(env, table, existing.id, {
-          oauthProvider: 'google',
-          oauthProviderUserId: claims.sub,
-          emailVerified: true,
-        } as any);
+        // The Google identity joins the account, whatever else that account already has. The
+        // password and the other way in stay as they are. A Google account that was deleted and
+        // made again keeps the same address and gets a new id, so the old id is replaced.
+        await providerIdentityService.link(env, projectId, existing.id, 'google', claims.sub, {
+          email: claims.email,
+          emailVerified: claims.emailVerified,
+        }, true);
+        user = await userService.updateUser(env, table, existing.id, { emailVerified: true } as any);
       } else {
         const created = await userService.createUser(env, table, {
           email: claims.email,
           password: '',
           displayName: claims.name ?? undefined,
-          oauthProvider: 'google',
-          oauthProviderUserId: claims.sub,
         } as any);
+        await providerIdentityService.link(env, projectId, created.id, 'google', claims.sub, {
+          email: claims.email,
+          emailVerified: claims.emailVerified,
+        });
         user = await userService.updateUser(env, table, created.id, { emailVerified: true } as any);
+        accountCreated = true;
       }
     }
     if (user.status !== 'active') throw new AuthenticationError('Account is not active');
@@ -198,7 +203,7 @@ export class GoogleService {
     await userService.updateLastLogin(env, table, user.id);
     const accessToken = await jwtService.generateAccessToken(project, user.id, user.email);
     const refreshToken = await authService.issueRefreshToken(env, projectId, user.id, options.deviceName);
-    return { user, accessToken, refreshToken };
+    return { user, accessToken, refreshToken, accountCreated };
   }
 }
 

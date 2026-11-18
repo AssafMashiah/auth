@@ -159,8 +159,11 @@ describe('SupabaseImportService', () => {
       const options: ImportOptions = { preserveOAuth: true };
       const result = service.mapSupabaseUserToLocal(userWithOAuth as any, options);
 
-      expect(result.oauthProvider).toBe('google');
-      expect(result.oauthProviderUserId).toBe('google-123');
+      // The identity is kept apart from the user row: it is linked in the shared
+      // provider_identities table, so one account may hold several ways in.
+      expect(result.provider).toBe('google');
+      expect(result.providerUserId).toBe('google-123');
+      expect(result).not.toHaveProperty('oauthProvider');
     });
 
     it('should handle null email gracefully', () => {

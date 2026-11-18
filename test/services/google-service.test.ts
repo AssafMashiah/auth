@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { verifyGoogleIdToken, googleAudiences, projectGoogleAudiences, googleProviderStore, GoogleService } from '../../src/services/google-service';
 import { projectService } from '../../src/services/project-service';
 import { userService } from '../../src/services/user-service';
+import { providerIdentityService } from '../../src/services/provider-identity-service';
 import { jwtService } from '../../src/services/jwt-service';
 import { authService } from '../../src/services/auth-service';
 import type { Env } from '../../src/types';
@@ -97,7 +98,7 @@ describe('projectGoogleAudiences', () => {
   it('signs in with a token for the admin-configured client and no env list', async () => {
     vi.spyOn(googleProviderStore, 'read').mockResolvedValue({ clientId: WEB, enabled: true, additionalConfig: null });
     vi.spyOn(projectService, 'getProject').mockResolvedValue({ id: 'marginalia', enabled: true, userTableName: 'users_marginalia' } as any);
-    vi.spyOn(userService, 'getUserByOAuth').mockResolvedValue({ id: 'u1', email: 'member@example.com', status: 'active' } as any);
+    vi.spyOn(providerIdentityService, 'findUserByProvider').mockResolvedValue({ id: 'u1', email: 'member@example.com', status: 'active' } as any);
     vi.spyOn(userService, 'updateLastLogin').mockResolvedValue();
     vi.spyOn(jwtService, 'generateAccessToken').mockResolvedValue('access');
     vi.spyOn(authService, 'issueRefreshToken').mockResolvedValue('refresh');
@@ -109,48 +110,79 @@ describe('projectGoogleAudiences', () => {
 describe('GoogleService.signIn', () => {
   const env = { GOOGLE_AUDIENCES: JSON.stringify({ marginalia: [WEB, IOS] }) } as Env;
   const project = { id: 'marginalia', enabled: true, userTableName: 'users_marginalia' };
-  const active = (over = {}) => ({ id: 'u1', email: 'member@example.com', status: 'active', displayName: null, oauthProvider: null, ...over });
+  const active = (over = {}) => ({ id: 'u1', email: 'member@example.com', status: 'active', displayName: null, emailVerified: true, ...over });
 
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(projectService, 'getProject').mockResolvedValue(project as any);
     vi.spyOn(userService, 'updateLastLogin').mockResolvedValue();
+    vi.spyOn(userService, 'updateUser').mockResolvedValue(active() as any);
+    vi.spyOn(userService, 'createUser').mockResolvedValue(active({ id: 'new' }) as any);
     vi.spyOn(jwtService, 'generateAccessToken').mockResolvedValue('access');
     vi.spyOn(authService, 'issueRefreshToken').mockResolvedValue('refresh');
     vi.spyOn(googleProviderStore, 'read').mockResolvedValue(null);
+    vi.spyOn(providerIdentityService, 'findUserByProvider').mockResolvedValue(null);
+    vi.spyOn(providerIdentityService, 'link').mockResolvedValue({
+      id: 'identity-1', projectId: 'marginalia', userId: 'u1', provider: 'google',
+      providerUserId: 'google-sub-1', rawUserData: null, email: 'member@example.com',
+      emailVerified: true, linkedAt: '2026-10-15 12:00:00',
+    });
   });
 
   it('signs in the account already linked to this Google id', async () => {
-    vi.spyOn(userService, 'getUserByOAuth').mockResolvedValue(active({ oauthProvider: 'google' }) as any);
+    vi.spyOn(providerIdentityService, 'findUserByProvider').mockResolvedValue(active() as any);
     const result = await new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims()) }, options());
     expect(result).toMatchObject({ accessToken: 'access', refreshToken: 'refresh', user: { id: 'u1' } });
+    expect(result.accountCreated).toBe(false);
   });
 
-  it('links a password account with the same verified email', async () => {
-    vi.spyOn(userService, 'getUserByOAuth').mockResolvedValue(null);
+  it('joins a password account with the same verified email', async () => {
     vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(active() as any);
-    const update = vi.spyOn(userService, 'updateUser').mockResolvedValue(active({ oauthProvider: 'google' }) as any);
-    await new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims()) }, options());
-    expect(update).toHaveBeenCalledWith(env, 'users_marginalia', 'u1', { oauthProvider: 'google', oauthProviderUserId: 'google-sub-1', emailVerified: true });
+
+    const result = await new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims()) }, options());
+
+    expect(providerIdentityService.link).toHaveBeenCalledWith(
+      env, 'marginalia', 'u1', 'google', 'google-sub-1',
+      expect.objectContaining({ email: 'member@example.com', emailVerified: true }),
+      true,
+    );
+    expect(userService.updateUser).toHaveBeenCalledWith(env, 'users_marginalia', 'u1', { emailVerified: true });
+    expect(result.accountCreated).toBe(false);
+  });
+
+  it('joins an account that already has another provider', async () => {
+    const existing = active({ passwordHash: 'hash' });
+    vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(existing as any);
+
+    const result = await new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims()) }, options());
+
+    // A second provider joins the same account; the password and the other way in stay.
+    expect(providerIdentityService.link).toHaveBeenCalledWith(
+      env, 'marginalia', 'u1', 'google', 'google-sub-1',
+      expect.objectContaining({ email: 'member@example.com' }),
+      true,
+    );
+    expect(result.accountCreated).toBe(false);
   });
 
   it('creates a verified account with the name Google shares', async () => {
-    vi.spyOn(userService, 'getUserByOAuth').mockResolvedValue(null);
     vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(null);
     const create = vi.spyOn(userService, 'createUser').mockResolvedValue(active({ id: 'new' }) as any);
     vi.spyOn(userService, 'updateUser').mockResolvedValue(active({ id: 'new' }) as any);
     const result = await new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims()) }, options());
-    expect(create.mock.calls[0][2]).toMatchObject({ email: 'member@example.com', displayName: 'Assaf Mashiah', oauthProvider: 'google' });
+    expect(create.mock.calls[0][2]).toMatchObject({ email: 'member@example.com', displayName: 'Assaf Mashiah' });
+    expect(providerIdentityService.link).toHaveBeenCalledWith(
+      env, 'marginalia', 'new', 'google', 'google-sub-1',
+      expect.objectContaining({ email: 'member@example.com' }),
+    );
     expect(result.user.id).toBe('new');
+    expect(result.accountCreated).toBe(true);
   });
 
-  it('refuses an unverified email, another provider, an unconfigured project and a suspended account', async () => {
-    vi.spyOn(userService, 'getUserByOAuth').mockResolvedValue(null);
+  it('refuses an unverified email, an unconfigured project and a suspended account', async () => {
     await expect(new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims({ email_verified: false })) }, options())).rejects.toThrow(/verified email/);
-    vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(active({ oauthProvider: 'apple' }) as any);
-    await expect(new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims()) }, options())).rejects.toThrow(/another way/);
     await expect(new GoogleService().signIn({} as Env, 'marginalia', { idToken: await sign(claims()) }, options())).rejects.toThrow(/not configured/);
-    vi.spyOn(userService, 'getUserByOAuth').mockResolvedValue(active({ oauthProvider: 'google', status: 'suspended' }) as any);
+    vi.spyOn(providerIdentityService, 'findUserByProvider').mockResolvedValue(active({ status: 'suspended' }) as any);
     await expect(new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims()) }, options())).rejects.toThrow(/not active/);
   });
 });

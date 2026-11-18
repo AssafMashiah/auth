@@ -293,6 +293,60 @@ export const apiEndpoints: APIEndpoint[] = [
   },
   {
     method: 'POST',
+    path: '/api/auth/:projectId/apple',
+    title: 'Sign In With Apple',
+    description: 'Native Sign in with Apple. The client sends the identity token Apple signed and the raw nonce it made for this attempt. The service hashes the nonce (SHA-256, lowercase hex) and compares it with the nonce claim in the token; a token without that nonce, or with another one, is refused. A nonce may be used once, so a replayed identity token is refused. An Apple identity that is already linked signs straight in; an Apple address that matches an account joins that account, whatever else that account already has.',
+    category: 'User Auth',
+    authentication: 'None',
+    requestBody: {
+      type: 'application/json',
+      schema: {
+        identityToken: 'string (required, the identity token Apple signed)',
+        nonce: 'string (required, 16-200 characters, the raw nonce of this attempt; its SHA-256 hash is the token\'s nonce claim)',
+        authorizationCode: 'string (optional)',
+        deviceName: 'string (optional, the device the session belongs to)',
+        fullName: 'object (optional, { givenName, familyName }; Apple shares it only on the first sign-in)',
+      },
+      example: {
+        identityToken: 'eyJhbGciOiJSUzI1NiIsImtpZCI6...',
+        nonce: 'a-fresh-random-nonce-for-this-attempt',
+        deviceName: "John's iPhone",
+        fullName: { givenName: 'John', familyName: 'Doe' },
+      },
+    },
+    responses: [
+      {
+        status: 200,
+        description: 'Signed in. accountCreated is true when this sign-in opened the account.',
+        example: {
+          success: true,
+          data: {
+            user: {
+              id: 'user-id',
+              email: 'user@example.com',
+              displayName: 'John Doe',
+            },
+            accessToken: 'jwt_access_token',
+            refreshToken: 'refresh_token',
+            accountCreated: true,
+          },
+        },
+      },
+      { status: 400, description: 'The body does not carry a usable nonce', example: { success: false, error: 'Validation failed: nonce: String must contain at least 16 character(s)', code: 'VALIDATION_ERROR', statusCode: 400 } },
+      { status: 400, description: 'The project has no Apple audience configured', example: { success: false, error: 'Sign in with Apple is not configured for this project', code: 'BAD_REQUEST', statusCode: 400 } },
+      { status: 401, description: 'The token does not match the nonce of this request', example: { success: false, error: 'Apple identity token does not match the nonce of this request', code: 'AUTH_ERROR', statusCode: 401 } },
+      { status: 401, description: 'The token is malformed, signed by another party, for another app, expired, or has no subject', example: { success: false, error: 'Apple identity token is not signed by Apple', code: 'AUTH_ERROR', statusCode: 401 } },
+      { status: 401, description: 'This sign-in request was already used', example: { success: false, error: 'This sign-in request has already been used. Try again.', code: 'AUTH_ERROR', statusCode: 401 } },
+      { status: 401, description: 'Apple shared no verified address, so the member signs in with the password and connects Apple from the account screen', example: { success: false, error: 'Apple did not share a verified email address', code: 'AUTH_ERROR', statusCode: 401 } },
+      { status: 401, description: 'The address belongs to an account that never confirmed it; nothing is linked and nothing is taken away', example: { success: false, error: 'This address is not confirmed yet. Sign in with your password, confirm your address, then connect Apple from your account screen.', code: 'AUTH_ERROR', statusCode: 401 } },
+      { status: 401, description: 'The account is not active', example: { success: false, error: 'Account is not active', code: 'AUTH_ERROR', statusCode: 401 } },
+      { status: 404, description: 'The project is not known', example: { success: false, error: 'Project not found', code: 'NOT_FOUND', statusCode: 404 } },
+      { status: 409, description: 'The Apple account is already connected to another account', example: { success: false, error: 'This Apple account is already connected to another account', code: 'CONFLICT_ERROR', statusCode: 409 } },
+      { status: 429, description: 'Too many attempts from this address', example: { success: false, error: 'Rate limit exceeded. Please try again later.', code: 'RATE_LIMIT_ERROR', statusCode: 429 } },
+    ],
+  },
+  {
+    method: 'POST',
     path: '/api/auth/:projectId/refresh',
     title: 'Refresh Access Token',
     description: 'Get a new access token and refresh token using an existing refresh token. The old refresh token will be revoked.',
@@ -413,7 +467,7 @@ export const apiEndpoints: APIEndpoint[] = [
             waysIn: [
               { type: 'password', connected: true },
               { type: 'google', connected: true, detail: 'user@example.com' },
-              { type: 'apple', connected: false },
+              { type: 'apple', connected: true, detail: 'relay@privaterelay.appleid.com' },
             ],
             devices: [
               {
@@ -513,7 +567,7 @@ export const apiEndpoints: APIEndpoint[] = [
     method: 'POST',
     path: '/api/auth/:projectId/account/provider/disconnect',
     title: 'Disconnect A Way In',
-    description: 'Remove a provider identity from the account. Refused when the account has no password, because it would lock the member out.',
+    description: 'Remove a provider identity from the account. Refused when the account would be left with no way in: the guard counts every way in that would remain, the password and the other providers alike.',
     category: 'User Auth',
     authentication: 'JWT Bearer',
     headers: {
@@ -530,7 +584,7 @@ export const apiEndpoints: APIEndpoint[] = [
         description: 'The way in is removed',
         example: { success: true, message: 'google is no longer connected to this account' },
       },
-      { status: 400, description: 'That way in is not connected, or the account would have no way in', example: { success: false, error: 'Set a password before you disconnect this, or you will not be able to sign in again' } },
+      { status: 400, description: 'That way in is not connected, or the account would be left with no way in at all', example: { success: false, error: 'Set a password before you disconnect this, or you will not be able to sign in again' } },
     ],
   },
   {

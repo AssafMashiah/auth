@@ -87,9 +87,6 @@ describe('AccountService', () => {
       phone: null,
       phoneVerified: false,
       passwordHash: null,
-      oauthProvider: 'google',
-      oauthProviderUserId: 'google-sub-1',
-      oauthRawUserData: null,
       displayName: 'Member',
       avatarUrl: null,
       metadata: null,
@@ -101,13 +98,26 @@ describe('AccountService', () => {
     };
     sqlite.prepare(
       `INSERT INTO ${USER_TABLE}
-       (id, email, email_verified, password_hash, oauth_provider, oauth_provider_user_id, display_name, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`
+       (id, email, email_verified, password_hash, display_name, status)
+       VALUES (?, ?, ?, ?, ?, 'active')`
     ).run(
-      user.id, user.email, user.emailVerified ? 1 : 0, user.passwordHash,
-      user.oauthProvider, user.oauthProviderUserId, user.displayName
+      user.id, user.email, user.emailVerified ? 1 : 0, user.passwordHash, user.displayName
     );
     return user;
+  };
+
+  /** A way in that is not a password, held in the shared provider_identities table. */
+  const insertIdentity = (
+    userId: string,
+    provider: string,
+    providerUserId: string,
+    email = 'member@example.com',
+  ) => {
+    sqlite.prepare(
+      `INSERT INTO provider_identities
+       (project_id, user_id, provider, provider_user_id, email, email_verified, linked_at)
+       VALUES ('calisthenics_care', ?, ?, ?, ?, 1, '2026-02-01 00:00:00')`
+    ).run(userId, provider, providerUserId, email);
   };
 
   const insertSession = (id: string, userId: string, deviceName: string | null, revoked = false) => {
@@ -141,6 +151,7 @@ describe('AccountService', () => {
   describe('summary', () => {
     it('lists the ways in and the devices, and marks the one the request came from', async () => {
       const user = insertUser();
+      insertIdentity(user.id, 'google', 'google-sub-1');
       insertSession('session-1', user.id, 'Member iPhone');
       insertSession('session-2', user.id, 'Member iPad');
       insertSession('session-old', user.id, 'Old phone', true);
@@ -155,6 +166,20 @@ describe('AccountService', () => {
       expect(summary.devices.map(device => device.id)).toEqual(['session-1', 'session-2']);
       expect(summary.devices.map(device => device.current)).toEqual([true, false]);
       expect(summary.user.email).toBe('member@example.com');
+    });
+
+    it('lists the password and every provider of the account at once', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'google', 'google-sub-1');
+      insertIdentity(user.id, 'apple', 'apple-sub-1', 'relay@privaterelay.appleid.com');
+
+      const summary = await service.summary(env, project, user);
+
+      expect(summary.waysIn).toEqual([
+        { type: 'password', connected: true },
+        { type: 'google', connected: true, detail: 'member@example.com' },
+        { type: 'apple', connected: true, detail: 'relay@privaterelay.appleid.com' },
+      ]);
     });
 
     it('leaves the current device unmarked when the request names no device', async () => {
@@ -178,7 +203,7 @@ describe('AccountService', () => {
     });
 
     it('asks for the current password when the account has one', async () => {
-      const user = insertUser({ passwordHash: await hashPassword('OldPass1'), oauthProvider: null });
+      const user = insertUser({ passwordHash: await hashPassword('OldPass1') });
 
       await expect(service.setPassword(env, project, user, { newPassword: 'NewPass1' }))
         .rejects.toThrow('Your current password is required to change it');
@@ -224,7 +249,7 @@ describe('AccountService', () => {
       const user = insertUser();
       await expect(service.requestEmailChange(env, project, user, 'member@example.com'))
         .rejects.toThrow('That is the address you already use');
-      insertUser({ id: 'user-2', email: 'taken@example.com', oauthProvider: null, oauthProviderUserId: null });
+      insertUser({ id: 'user-2', email: 'taken@example.com' });
       await expect(service.requestEmailChange(env, project, user, 'taken@example.com'))
         .rejects.toThrow('That address is already used by another account');
     });
@@ -232,18 +257,21 @@ describe('AccountService', () => {
 
   describe('confirmEmailChange', () => {
     it('changes the sign-in name and keeps the rest of the account', async () => {
-      const user = insertUser({ oauthProvider: 'google' });
+      const user = insertUser();
+      insertIdentity(user.id, 'google', 'google-sub-1');
       const { pendingEmail } = await service.requestEmailChange(env, project, user, 'new@example.com');
       const token = (await vi.mocked(emailService.sendProjectTemplate).mock.calls[0][4]).action_url!.split('token=')[1];
 
       const result = await service.confirmEmailChange(env, project.id, token);
 
       expect(result.email).toBe(pendingEmail);
-      const row = sqlite.prepare(`SELECT email, email_verified, display_name, oauth_provider FROM ${USER_TABLE} WHERE id = ?`).get(user.id) as any;
+      const row = sqlite.prepare(`SELECT email, email_verified, display_name FROM ${USER_TABLE} WHERE id = ?`).get(user.id) as any;
       expect(row.email).toBe('new@example.com');
       expect(row.email_verified).toBe(1);
       expect(row.display_name).toBe('Member');
-      expect(row.oauth_provider).toBe('google');
+      // The way in survives the change of the address.
+      const identity = sqlite.prepare(`SELECT provider FROM provider_identities WHERE user_id = ?`).get(user.id) as any;
+      expect(identity.provider).toBe('google');
     });
 
     it('refuses a link that was already used', async () => {
@@ -266,6 +294,7 @@ describe('AccountService', () => {
   describe('disconnectProvider', () => {
     it('refuses when the account would be left with no way in', async () => {
       const user = insertUser({ passwordHash: null });
+      insertIdentity(user.id, 'google', 'google-sub-1');
 
       await expect(service.disconnectProvider(env, project, user, 'google'))
         .rejects.toThrow('Set a password before you disconnect this');
@@ -273,15 +302,28 @@ describe('AccountService', () => {
 
     it('removes the identity when the account has a password', async () => {
       const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'google', 'google-sub-1');
 
-      const result = await service.disconnectProvider(env, project, user, 'google');
+      await service.disconnectProvider(env, project, user, 'google');
 
-      expect(result.user.oauthProvider).toBeNull();
-      expect(result.user.oauthProviderUserId).toBeNull();
+      const rows = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+      expect(rows).toHaveLength(0);
+    });
+
+    it('removes the identity when another provider is left', async () => {
+      const user = insertUser({ passwordHash: null });
+      insertIdentity(user.id, 'google', 'google-sub-1');
+      insertIdentity(user.id, 'apple', 'apple-sub-1');
+
+      await service.disconnectProvider(env, project, user, 'google');
+
+      const rows = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+      expect(rows.map(row => row.provider)).toEqual(['apple']);
     });
 
     it('refuses a way in that is not connected', async () => {
       const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'google', 'google-sub-1');
 
       await expect(service.disconnectProvider(env, project, user, 'apple'))
         .rejects.toThrow('apple is not connected to this account');
@@ -291,6 +333,7 @@ describe('AccountService', () => {
   describe('deleteAccount', () => {
     it('ends every session and leaves only the record that the account existed', async () => {
       const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'google', 'google-sub-1');
       insertSession('session-1', user.id, 'Member iPhone');
 
       await service.deleteAccount(env, project, user, { password: 'StrongPass1' });
@@ -303,6 +346,17 @@ describe('AccountService', () => {
       expect(row.status).toBe('deleted');
       const sessions = sqlite.prepare(`SELECT revoked FROM refresh_tokens`).all() as any[];
       expect(sessions[0].revoked).toBe(1);
+    });
+
+    it('removes every way in of the account', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'google', 'google-sub-1');
+      insertIdentity(user.id, 'apple', 'apple-sub-1');
+
+      await service.deleteAccount(env, project, user, { password: 'StrongPass1' });
+
+      const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+      expect(identities).toHaveLength(0);
     });
 
     it('asks for the password when the account has one', async () => {

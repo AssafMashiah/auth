@@ -346,6 +346,48 @@ export const oneTimeTokens = sqliteTable('one_time_tokens', {
 }));
 
 // ============================================================
+// PROVIDER IDENTITIES
+// ============================================================
+// One account, many ways in. The per-project user tables are dynamic (their names are
+// `<projectId>_users`), so the identities live in one shared table with a project_id column.
+// The old single-column provider fields (oauth_provider, oauth_provider_user_id,
+// oauth_raw_user_data) stay in the per-project DDL for now and are not written or read any more.
+
+export const providerIdentities = sqliteTable('provider_identities', {
+  id: text('id').primaryKey().$defaultFn(() => sql`${generateId}`),
+  projectId: text('project_id').notNull(),
+  userId: text('user_id').notNull(),
+
+  provider: text('provider').notNull(),
+  providerUserId: text('provider_user_id').notNull(),
+  rawUserData: text('raw_user_data'),
+  email: text('email'),
+  emailVerified: integer('email_verified', { mode: 'boolean' }).default(false),
+  linkedAt: text('linked_at').default(sql`CURRENT_TIMESTAMP`),
+}, (table) => ({
+  // One provider id belongs to one account in one project.
+  providerUserUnique: unique().on(table.projectId, table.provider, table.providerUserId),
+  // One account holds one identity per provider.
+  accountProviderUnique: unique().on(table.projectId, table.userId, table.provider),
+  lookupIdx: index('idx_provider_identities_lookup').on(table.projectId, table.provider, table.providerUserId),
+  userIdx: index('idx_provider_identities_user').on(table.projectId, table.userId),
+}));
+
+// ============================================================
+// USED NONCES
+// ============================================================
+// A sign-in nonce may be used once. Only its hash is kept; the raw value never lands here.
+
+export const usedNonces = sqliteTable('used_nonces', {
+  nonceHash: text('nonce_hash').primaryKey(),
+  projectId: text('project_id').notNull(),
+  provider: text('provider').notNull(),
+  usedAt: text('used_at').default(sql`CURRENT_TIMESTAMP`),
+}, (table) => ({
+  usedAtIdx: index('idx_used_nonces_used_at').on(table.usedAt),
+}));
+
+// ============================================================
 // USER TABLE METADATA
 // ============================================================
 
@@ -396,3 +438,9 @@ export type InsertPasswordResetToken = typeof passwordResetTokens.$inferInsert;
 export type OneTimeToken = typeof oneTimeTokens.$inferSelect;
 export type InsertOneTimeToken = typeof oneTimeTokens.$inferInsert;
 export type OneTimeTokenType = OneTimeToken['tokenType'];
+
+export type ProviderIdentity = typeof providerIdentities.$inferSelect;
+export type InsertProviderIdentity = typeof providerIdentities.$inferInsert;
+
+export type UsedNonce = typeof usedNonces.$inferSelect;
+export type InsertUsedNonce = typeof usedNonces.$inferInsert;

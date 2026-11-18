@@ -4,6 +4,7 @@ import { projectOAuthProviders } from '../db/schema';
 import type { Env, OAuthProvider, CreateOAuthProviderData } from '../types';
 import { projectService } from './project-service';
 import { userService } from './user-service';
+import { providerIdentityService } from './provider-identity-service';
 import { jwtService } from './jwt-service';
 import { authService } from './auth-service';
 import { NotFoundError, BadRequestError } from '../utils/errors';
@@ -271,7 +272,13 @@ export class OAuthService {
     }
 
     // Check if user exists with this OAuth identity
-    let user = await userService.getUserByOAuth(env, project.userTableName, providerName, providerId);
+    let user = await providerIdentityService.findUserByProvider(
+      env,
+      projectId,
+      project.userTableName,
+      providerName,
+      providerId,
+    );
 
     // Google reports `verified_email` (v2 userinfo) or `email_verified` (OpenID). Only a provider-verified email may
     // reach an existing account, the same rule as Sign in with Apple.
@@ -288,31 +295,35 @@ export class OAuthService {
         if (!emailVerified) {
           throw new BadRequestError('Email already registered. Please login with password first.');
         }
-        if (user.oauthProvider && user.oauthProvider !== providerName) {
-          throw new BadRequestError('This email signs in another way. Use that method.');
-        }
-        // Link this sign-in to the existing account. If its email was never confirmed, someone else may have
-        // registered it, so its password and sessions end; the mailbox owner can set a password again by reset.
+        // Link this sign-in to the existing account, whatever else that account already has. If its
+        // email was never confirmed, someone else may have registered it, so its password and
+        // sessions end; the mailbox owner can set a password again by reset.
         const unconfirmed = !user.emailVerified;
         user = await userService.updateUser(env, project.userTableName, user.id, {
-          oauthProvider: providerName,
-          oauthProviderUserId: providerId,
-          oauthRawUserData: JSON.stringify(userInfo),
           emailVerified: true,
           ...(unconfirmed ? { passwordHash: '' } : {}),
         } as any);
         if (unconfirmed) await authService.revokeAllUserTokens(env, projectId, user.id);
+        // A provider account that was deleted and made again keeps the same address and gets a new
+        // id, so the account's old identity of this provider is replaced, as it always was.
+        await providerIdentityService.link(env, projectId, user.id, providerName, providerId, {
+          email,
+          emailVerified,
+          rawUserData: JSON.stringify(userInfo),
+        }, true);
       } else {
         // Create new user
         user = await userService.createUser(env, project.userTableName, {
           email,
           password: '', // No password for OAuth users
           displayName,
-          oauthProvider: providerName,
-          oauthProviderUserId: providerId,
-          oauthRawUserData: JSON.stringify(userInfo),
         });
         if (emailVerified) user = await userService.updateUser(env, project.userTableName, user.id, { emailVerified: true } as any);
+        await providerIdentityService.link(env, projectId, user.id, providerName, providerId, {
+          email,
+          emailVerified,
+          rawUserData: JSON.stringify(userInfo),
+        });
         accountCreated = true;
       }
     }

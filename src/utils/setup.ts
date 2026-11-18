@@ -502,6 +502,53 @@ CREATE TABLE IF NOT EXISTS admin_bootstrap_tokens (
     created_at INTEGER NOT NULL,
     used_at INTEGER
 );
+
+-- ============================================================
+-- PROVIDER IDENTITIES TABLE
+-- ============================================================
+-- One account, many ways in. The per-project user tables are dynamic, so the identities live in
+-- one shared table with a project_id column. This mirrors migrations/0005_provider_identities.sql.
+
+CREATE TABLE IF NOT EXISTS provider_identities (
+    id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    raw_user_data TEXT,
+    email TEXT,
+    email_verified INTEGER DEFAULT 0,
+    linked_at TEXT DEFAULT CURRENT_TIMESTAMP,
+
+    -- One provider id belongs to one account in one project.
+    UNIQUE(project_id, provider, provider_user_id),
+    -- One account holds one identity per provider.
+    UNIQUE(project_id, user_id, provider)
+);
+
+CREATE INDEX IF NOT EXISTS idx_provider_identities_lookup
+    ON provider_identities(project_id, provider, provider_user_id);
+
+CREATE INDEX IF NOT EXISTS idx_provider_identities_user
+    ON provider_identities(project_id, user_id);
+
+-- ============================================================
+-- USED NONCES TABLE
+-- ============================================================
+-- A sign-in nonce may be used once. Only its hash is kept.
+-- The table grows by one row per sign-in; rows older than the longest lifetime of an identity
+-- token have no use left and may be deleted from time to time.
+-- This mirrors migrations/0006_used_nonces.sql.
+
+CREATE TABLE IF NOT EXISTS used_nonces (
+    nonce_hash TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    used_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_used_nonces_used_at
+    ON used_nonces(used_at);
 `;
 
 export async function initializeDatabase(env: Env): Promise<void> {

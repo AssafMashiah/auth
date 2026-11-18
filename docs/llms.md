@@ -186,6 +186,38 @@ const { data } = await response.json();
 ----------------------------------------
 
 ----------------------------------------
+TITLE: Sign In With Apple
+DESCRIPTION: Native Sign in with Apple. Send the identity token Apple signed and the raw nonce you made for this attempt. The service hashes the nonce (SHA-256, lowercase hex) and compares it with the nonce claim of the token; a token without that nonce, or with another one, is refused, and a nonce may be used once, so a replayed token is refused. An Apple identity that is already linked signs straight in; an Apple address that matches an account joins that account, whatever else that account already has.
+```typescript
+// POST /api/auth/:projectId/apple
+const response = await fetch('https://your-worker.com/api/auth/PROJECT_ID/apple', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    identityToken: 'THE_IDENTITY_TOKEN_APPLE_SIGNED',
+    nonce: 'THE_RAW_NONCE_OF_THIS_ATTEMPT', // 16-200 characters
+    deviceName: "John's iPhone", // optional
+    fullName: { givenName: 'John', familyName: 'Doe' }, // optional, first sign-in only
+  }),
+});
+
+const { data } = await response.json();
+// data: {
+//   user: { id, email, displayName },
+//   accessToken: "...",
+//   refreshToken: "...",
+//   accountCreated: true // true when this sign-in opened the account
+// }
+
+// Errors: 400 the project has no Apple audience, or the body carries no usable nonce;
+//         401 the token does not match the nonce, was already used, is malformed or expired,
+//                Apple shared no verified address, or the account's address was never confirmed;
+//         404 the project is not known; 409 the Apple account belongs to another account;
+//         429 too many attempts.
+```
+----------------------------------------
+
+----------------------------------------
 TITLE: Configure Email Provider
 DESCRIPTION: Configure SendGrid or other providers for sending system emails.
 ```typescript
@@ -314,7 +346,7 @@ const result = await response.json();
 //   user: { id, email, emailVerified, displayName, status, createdAt },
 //   waysIn: [ { type: 'password', connected: true },
 //              { type: 'google', connected: true, detail: 'user@example.com' },
-//              { type: 'apple', connected: false } ],
+//              { type: 'apple', connected: true, detail: 'relay@privaterelay.appleid.com' } ],
 //   devices: [ { id, deviceName, userAgent, lastUsedAt, createdAt, current } ]
 // } }
 ```
@@ -375,7 +407,7 @@ const result = await response.json();
 
 ----------------------------------------
 TITLE: Disconnect A Way In
-DESCRIPTION: Remove a provider identity from the account. Refused when the account has no password, because it would lock the member out.
+DESCRIPTION: Remove a provider identity from the account. Refused when the account would be left with no way in: the guard counts every way in that would remain, the password and the other providers alike.
 ```typescript
 // POST /api/auth/:projectId/account/provider/disconnect
 // Requires: Bearer access token

@@ -15,6 +15,7 @@ import { appleService } from './services/apple-service';
 import { googleService } from './services/google-service';
 import { auditService } from './services/audit-service';
 import { userService } from './services/user-service';
+import { providerIdentityService } from './services/provider-identity-service';
 import { supabaseImportService } from './services/supabase-import-service';
 import { passwordResetService } from './services/password-reset-service';
 import { emailService } from './services/email-service';
@@ -474,7 +475,14 @@ app.get('/api/admin/projects/:projectId/users', adminAuthMiddleware, async (c) =
   });
   const total = await userService.countUsers(c.env, project.userTableName, status, search);
 
-  const rows = users.map(formatUserListRow);
+  // The ways in of every member on the page, in one query.
+  const identities = await providerIdentityService.listForUsers(
+    c.env,
+    projectId,
+    users.map(user => user.id),
+  );
+
+  const rows = users.map(user => formatUserListRow(user, identities.get(user.id) ?? []));
 
   return c.json({
     success: true,
@@ -571,9 +579,10 @@ app.get('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, asy
     return c.json({ success: false, error: 'User not found' }, 404 as any);
   }
 
+  const identities = await providerIdentityService.list(c.env, projectId, userId);
   return c.json({
     success: true,
-    data: formatUserDetailRow(user),
+    data: formatUserDetailRow(user, identities),
   });
 });
 
@@ -1105,6 +1114,8 @@ app.post('/api/auth/:projectId/apple', async (c) => {
         user: { id: result.user.id, email: result.user.email, displayName: result.user.displayName },
         accessToken: result.accessToken,
         refreshToken: result.refreshToken,
+        // True when this sign-in opened a new account; the app says so.
+        accountCreated: result.accountCreated,
       },
     });
   } catch (error) {

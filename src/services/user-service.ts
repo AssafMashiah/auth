@@ -13,6 +13,12 @@ import { hashPassword } from '../utils/crypto';
  * interface (camelCase). Aliasing in SQL keeps the mapping in one
  * place and avoids the brittle `(row as any).snake_name || row.camelName`
  * shims scattered through callers.
+ *
+ * The provider identity is not here: it lives in the shared
+ * `provider_identities` table, so one account may hold several ways in.
+ * The old `oauth_provider`, `oauth_provider_user_id` and
+ * `oauth_raw_user_data` columns stay in the table DDL for now, are not
+ * written, and are not read.
  */
 const USER_COLUMNS = `
   id,
@@ -21,9 +27,6 @@ const USER_COLUMNS = `
   phone,
   phone_verified AS phoneVerified,
   password_hash AS passwordHash,
-  oauth_provider AS oauthProvider,
-  oauth_provider_user_id AS oauthProviderUserId,
-  oauth_raw_user_data AS oauthRawUserData,
   display_name AS displayName,
   avatar_url AS avatarUrl,
   metadata,
@@ -81,31 +84,6 @@ export class UserService {
   }
 
   /**
-   * Get user by OAuth provider info
-   * @param env - Environment bindings
-   * @param tableName - User table name
-   * @param provider - OAuth provider name
-   * @param providerUserId - Provider user ID
-   * @returns User or null
-   */
-  async getUserByOAuth(
-    env: Env,
-    tableName: string,
-    provider: string,
-    providerUserId: string
-  ): Promise<User | null> {
-    const safeName = sanitizeTableName(tableName);
-
-    const result = await env.DB.prepare(
-      `SELECT ${USER_COLUMNS} FROM ${safeName}
-       WHERE oauth_provider = ? AND oauth_provider_user_id = ? AND status != 'deleted'
-       LIMIT 1`
-    ).bind(provider, providerUserId).first();
-
-    return result as User | null;
-  }
-
-  /**
    * Create a new user in project-specific table
    * @param env - Environment bindings
    * @param tableName - User table name
@@ -117,9 +95,6 @@ export class UserService {
     tableName: string,
     data: RegisterData & {
       passwordHash?: string;
-      oauthProvider?: string;
-      oauthProviderUserId?: string;
-      oauthRawUserData?: string;
     }
   ): Promise<User> {
     const safeName = sanitizeTableName(tableName);
@@ -149,11 +124,6 @@ export class UserService {
       if (data.passwordHash) {
         updates.passwordHash = data.passwordHash;
       }
-      if (data.oauthProvider) {
-        updates.oauthProvider = data.oauthProvider;
-        updates.oauthProviderUserId = data.oauthProviderUserId;
-        updates.oauthRawUserData = data.oauthRawUserData;
-      }
 
       return await this.updateUser(env, tableName, (deletedUser as any).id, updates);
     }
@@ -165,18 +135,14 @@ export class UserService {
       id,
       data.email.trim().toLowerCase(),
       data.passwordHash || null,
-      data.oauthProvider || null,
-      data.oauthProviderUserId || null,
-      data.oauthRawUserData || null,
       data.displayName || null,
     ];
 
     await env.DB.prepare(`
       INSERT INTO ${safeName} (
-        id, email, password_hash, oauth_provider, oauth_provider_user_id,
-        oauth_raw_user_data, display_name
+        id, email, password_hash, display_name
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?)
     `).bind(...params).run();
 
     const user = await this.getUserById(env, tableName, id);
@@ -250,18 +216,6 @@ export class UserService {
       fields.push('phone_verified = ?');
       values.push(updates.phoneVerified ? 1 : 0);
     }
-    if (updates.oauthProvider !== undefined) {
-      fields.push('oauth_provider = ?');
-      values.push(updates.oauthProvider);
-    }
-    if (updates.oauthProviderUserId !== undefined) {
-      fields.push('oauth_provider_user_id = ?');
-      values.push(updates.oauthProviderUserId);
-    }
-    if (updates.oauthRawUserData !== undefined) {
-      fields.push('oauth_raw_user_data = ?');
-      values.push(updates.oauthRawUserData);
-    }
 
     if (fields.length === 0) {
       throw new Error('No fields to update');
@@ -330,6 +284,10 @@ export class UserService {
    *
    * The name, the address, the password and the connected identity all go. The address becomes a placeholder that
    * says nothing about the member, so re-registering the same address opens an empty account.
+   *
+   * The old `oauth_*` columns are emptied here as well: they are not written any more, but a
+   * backfilled account may still carry a copy of a provider identity in them, and a deleted
+   * account must not keep one.
    *
    * @param env - Environment bindings
    * @param tableName - User table name

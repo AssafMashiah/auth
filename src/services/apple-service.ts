@@ -1,6 +1,8 @@
 import type { Env } from '../types';
 import { projectService } from './project-service';
 import { userService } from './user-service';
+import { providerIdentityService } from './provider-identity-service';
+import { hashNonce, signInNonceService } from './sign-in-nonce-service';
 import { jwtService } from './jwt-service';
 import { authService } from './auth-service';
 import { AuthenticationError, BadRequestError, NotFoundError } from '../utils/errors';
@@ -10,9 +12,13 @@ import { AuthenticationError, BadRequestError, NotFoundError } from '../utils/er
  *
  * The iPhone app receives an identity token (a JWT signed by Apple) and posts
  * it here. The token is verified against Apple's published keys, its audience
- * must be one of the project's bundle ids (`APPLE_AUDIENCES`), and the Apple
- * `sub` maps to one account. A first sign-in with an email that already has a
- * password account links to it, because Apple has verified the address.
+ * must be one of the project's bundle ids (`APPLE_AUDIENCES`), its nonce must
+ * be the hash of the nonce the app made for this attempt, and the Apple `sub`
+ * maps to one account.
+ *
+ * An account may hold several ways in at once, so an Apple identity joins the
+ * account that carries the same verified address, whatever else that account
+ * already has. A first sign-in with an address that has no account opens one.
  */
 
 const APPLE_ISSUER = 'https://appleid.apple.com';
@@ -55,6 +61,7 @@ export function appleAudiences(env: Env, projectId: string): string[] {
 export async function verifyAppleIdentityToken(
   token: string,
   audiences: string[],
+  rawNonce: string,
   options: { now?: number; fetchKeys?: () => Promise<{ keys: Jwk[] }> } = {},
 ): Promise<AppleClaims> {
   const parts = token.split('.');
@@ -95,6 +102,14 @@ export async function verifyAppleIdentityToken(
   if (typeof payload.exp !== 'number' || payload.exp < now) throw new AuthenticationError('Apple identity token has expired');
   if (typeof payload.sub !== 'string' || !payload.sub) throw new AuthenticationError('Apple identity token has no subject');
 
+  // The app made a nonce for this attempt and handed its hash to Apple. The token must carry
+  // that hash, so a token that was taken elsewhere does not pass.
+  if (!rawNonce) throw new AuthenticationError('This sign-in request has no nonce');
+  const expectedNonce = await hashNonce(rawNonce);
+  if (typeof payload.nonce !== 'string' || payload.nonce !== expectedNonce) {
+    throw new AuthenticationError('Apple identity token does not match the nonce of this request');
+  }
+
   const emailVerified = payload.email_verified === true || payload.email_verified === 'true';
   return { sub: payload.sub, email: typeof payload.email === 'string' ? payload.email.toLowerCase() : null, emailVerified };
 }
@@ -103,43 +118,66 @@ export class AppleService {
   async signIn(
     env: Env,
     projectId: string,
-    data: { identityToken: string; fullName?: { givenName?: string | null; familyName?: string | null } | null },
+    data: {
+      identityToken: string;
+      /** The raw nonce the app made for this attempt. */
+      nonce: string;
+      fullName?: { givenName?: string | null; familyName?: string | null } | null;
+    },
     options: { now?: number; fetchKeys?: () => Promise<{ keys: Jwk[] }>; deviceName?: string } = {},
-  ): Promise<{ user: any; accessToken: string; refreshToken: string }> {
+  ): Promise<{ user: any; accessToken: string; refreshToken: string; accountCreated: boolean }> {
     const project = await projectService.getProject(env, projectId);
     if (!project) throw new NotFoundError('Project not found');
     if (!project.enabled) throw new AuthenticationError('Project is disabled');
 
     const audiences = appleAudiences(env, projectId);
     if (!audiences.length) throw new BadRequestError('Sign in with Apple is not configured for this project');
-    const claims = await verifyAppleIdentityToken(data.identityToken, audiences, options);
+    const claims = await verifyAppleIdentityToken(data.identityToken, audiences, data.nonce, options);
+
+    // The nonce may be used once, so a token that is replayed is refused.
+    await signInNonceService.consume(env, projectId, 'apple', await hashNonce(data.nonce));
 
     const table = project.userTableName;
-    let user = await userService.getUserByOAuth(env, table, 'apple', claims.sub);
+    let accountCreated = false;
+
+    // The Apple id already linked to an account signs straight in, whatever the token carries.
+    let user = await providerIdentityService.findUserByProvider(env, projectId, table, 'apple', claims.sub);
     if (!user) {
       if (!claims.email || !claims.emailVerified) {
         throw new AuthenticationError('Apple did not share a verified email address');
       }
       const existing = await userService.getUserByEmail(env, table, claims.email);
       if (existing) {
-        if (existing.oauthProvider && existing.oauthProvider !== 'apple') {
-          throw new BadRequestError('This email signs in another way. Use that method.');
+        // The address belongs to an account that never confirmed it, so anyone may have registered
+        // it. Nothing is linked and nothing is taken away; the member signs in with their password.
+        if (!existing.emailVerified) {
+          throw new AuthenticationError(
+            'This address is not confirmed yet. Sign in with your password, confirm your address, then connect Apple from your account screen.'
+          );
         }
-        user = await userService.updateUser(env, table, existing.id, {
-          oauthProvider: 'apple',
-          oauthProviderUserId: claims.sub,
-          emailVerified: true,
-        } as any);
+        // An account that is not active must not collect a new way in.
+        if (existing.status !== 'active') throw new AuthenticationError('Account is not active');
+        // The Apple identity joins the account, whatever else that account already has. A second
+        // Apple account with the same address is refused rather than swapped in: one address is
+        // not proof of one person, and a record must never move between accounts.
+        await providerIdentityService.link(env, projectId, existing.id, 'apple', claims.sub, {
+          email: claims.email,
+          emailVerified: claims.emailVerified,
+        });
+        user = await userService.updateUser(env, table, existing.id, { emailVerified: true } as any);
       } else {
         const displayName = [data.fullName?.givenName, data.fullName?.familyName].filter(Boolean).join(' ').trim();
         const created = await userService.createUser(env, table, {
           email: claims.email,
           password: '',
           displayName: displayName || undefined,
-          oauthProvider: 'apple',
-          oauthProviderUserId: claims.sub,
         } as any);
+        await providerIdentityService.link(env, projectId, created.id, 'apple', claims.sub, {
+          email: claims.email,
+          emailVerified: true,
+        });
         user = await userService.updateUser(env, table, created.id, { emailVerified: true } as any);
+        accountCreated = true;
       }
     }
     if (user.status !== 'active') throw new AuthenticationError('Account is not active');
@@ -147,7 +185,7 @@ export class AppleService {
     await userService.updateLastLogin(env, table, user.id);
     const accessToken = await jwtService.generateAccessToken(project, user.id, user.email);
     const refreshToken = await authService.issueRefreshToken(env, projectId, user.id, options.deviceName);
-    return { user, accessToken, refreshToken };
+    return { user, accessToken, refreshToken, accountCreated };
   }
 }
 

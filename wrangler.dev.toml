@@ -29,5 +29,10 @@ name = "EMAIL"
 # Secrets (set these via wrangler secret put <SECRET_NAME> --env dev)
 # Same secrets needed as production but with different values for dev.
 
+[vars]
+# Native Sign in with Apple: identity-token audiences (bundle ids) per project.
+# The same list the production worker uses, so the dev environment is not left behind.
+APPLE_AUDIENCES = '{"marginalia":["app.sharpthought.journal"],"calisthenics_care":["app.sharpthought.health"]}'
+
 [observability]
 enabled = true

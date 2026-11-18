@@ -131,6 +131,12 @@ export class ProjectService {
     const safeName = sanitizeTableName(tableName);
 
     // Create the user table - single line to avoid parsing issues
+    // The provider identity (oauth_provider, oauth_provider_user_id, oauth_raw_user_data) is no
+    // longer here: it lives in the shared provider_identities table, so one account may hold
+    // several ways in. The three columns stay in the DDL for now - dropping a column safely on
+    // D1 is a separate, checked step. Nothing writes or reads them; the account deletion flow
+    // empties them, and scripts/repairs/provider-identities-backfill.sql copies what is in them
+    // into the new table.
     const createTableSQL = `CREATE TABLE IF NOT EXISTS ${safeName} (id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))), email TEXT UNIQUE NOT NULL, email_verified INTEGER DEFAULT 0, phone TEXT, phone_verified INTEGER DEFAULT 0, password_hash TEXT, oauth_provider TEXT, oauth_provider_user_id TEXT, oauth_raw_user_data TEXT, display_name TEXT, avatar_url TEXT, metadata TEXT, status TEXT DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'deleted')), created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, last_login_at TEXT, UNIQUE(oauth_provider, oauth_provider_user_id));`;
 
     await db.exec(createTableSQL);

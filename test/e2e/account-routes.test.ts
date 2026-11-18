@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../../src/index';
 import { jwtService } from '../../src/services/jwt-service';
 import { emailService } from '../../src/services/email-service';
@@ -32,6 +32,40 @@ function d1(sqlite: DatabaseSync) {
 }
 
 const USER_TABLE = 'calisthenics_care_users';
+const APPLE_BUNDLE = 'app.sharpthought.health';
+
+/** Apple's keys, faked: the identity token is signed with a local key pair. */
+const b64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const enc = (obj: object) => b64url(new TextEncoder().encode(JSON.stringify(obj)));
+
+let appleKeys: CryptoKeyPair;
+let appleJwk: JsonWebKey & { kid: string };
+
+beforeAll(async () => {
+  appleKeys = (await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify'],
+  )) as CryptoKeyPair;
+  appleJwk = { ...(await crypto.subtle.exportKey('jwk', appleKeys.publicKey)), kid: 'test-key' } as any;
+});
+
+const sha256Hex = async (value: string) => {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+};
+
+const signAppleToken = async (payload: Record<string, unknown>) => {
+  const head = enc({ alg: 'RS256', kid: 'test-key' });
+  const body = enc(payload);
+  const signature = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    appleKeys.privateKey,
+    new TextEncoder().encode(`${head}.${body}`),
+  );
+  return `${head}.${body}.${b64url(new Uint8Array(signature))}`;
+};
 
 const USER_TABLE_DDL = `
   CREATE TABLE ${USER_TABLE} (
@@ -94,12 +128,25 @@ describe('Account routes', () => {
   const insertUser = (overrides: Record<string, any> = {}) => {
     sqlite.prepare(
       `INSERT INTO ${USER_TABLE}
-       (id, email, email_verified, password_hash, oauth_provider, oauth_provider_user_id, display_name, status)
-       VALUES ('user-1', 'member@example.com', 1, NULL, 'google', 'google-sub-1', 'Member', 'active')`
+       (id, email, email_verified, password_hash, display_name, status)
+       VALUES ('user-1', 'member@example.com', 1, NULL, 'Member', 'active')`
     ).run();
     for (const [column, value] of Object.entries(overrides)) {
       sqlite.prepare(`UPDATE ${USER_TABLE} SET ${column} = ? WHERE id = 'user-1'`).run(value);
     }
+  };
+
+  /** A way in that is not a password, held in the shared provider_identities table. */
+  const insertIdentity = (
+    provider: string,
+    providerUserId: string,
+    email = 'member@example.com',
+  ) => {
+    sqlite.prepare(
+      `INSERT INTO provider_identities
+       (project_id, user_id, provider, provider_user_id, email, email_verified, linked_at)
+       VALUES ('calisthenics_care', 'user-1', ?, ?, ?, 1, '2026-02-01 00:00:00')`
+    ).run(provider, providerUserId, email);
   };
 
   beforeEach(async () => {
@@ -115,11 +162,12 @@ describe('Account routes', () => {
     env = {
       DB: d1(sqlite),
       EMAIL_CONFIRMATION_BASE_URL: 'https://health.sharpthought.app',
+      APPLE_AUDIENCES: JSON.stringify({ calisthenics_care: [APPLE_BUNDLE] }),
     } as unknown as Env;
     vi.spyOn(emailService, 'sendProjectTemplate').mockResolvedValue(undefined);
     vi.spyOn(emailService, 'sendConfirmationEmail').mockResolvedValue(undefined);
   });
-  afterEach(() => { vi.restoreAllMocks(); sqlite.close(); });
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sqlite.close(); });
 
   it('refuses the account routes without an access token', async () => {
     const response = await request('GET', '/api/auth/calisthenics_care/account', undefined, false);
@@ -128,6 +176,7 @@ describe('Account routes', () => {
 
   it('answers the ways in and the devices', async () => {
     insertUser();
+    insertIdentity('google', 'google-sub-1');
     token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
 
     const response = await request('GET', '/api/auth/calisthenics_care/account');
@@ -141,6 +190,23 @@ describe('Account routes', () => {
       { type: 'apple', connected: false },
     ]);
     expect(body.data.devices).toEqual([]);
+  });
+
+  it('answers the password and every provider of the account at once', async () => {
+    insertUser({ password_hash: await hashPassword('StrongPass1') });
+    insertIdentity('google', 'google-sub-1');
+    insertIdentity('apple', 'apple-sub-1', 'relay@privaterelay.appleid.com');
+    token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+
+    const response = await request('GET', '/api/auth/calisthenics_care/account');
+    const body = await response.json() as any;
+
+    expect(response.status).toBe(200);
+    expect(body.data.waysIn).toEqual([
+      { type: 'password', connected: true },
+      { type: 'google', connected: true, detail: 'member@example.com' },
+      { type: 'apple', connected: true, detail: 'relay@privaterelay.appleid.com' },
+    ]);
   });
 
   it('sets a first password', async () => {
@@ -169,6 +235,7 @@ describe('Account routes', () => {
 
   it('refuses to disconnect the only way in', async () => {
     insertUser();
+    insertIdentity('google', 'google-sub-1');
     token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
 
     const response = await request('POST', '/api/auth/calisthenics_care/account/provider/disconnect', {
@@ -182,6 +249,7 @@ describe('Account routes', () => {
 
   it('disconnects a way in when the account has a password', async () => {
     insertUser({ password_hash: await hashPassword('StrongPass1') });
+    insertIdentity('google', 'google-sub-1');
     token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
 
     const response = await request('POST', '/api/auth/calisthenics_care/account/provider/disconnect', {
@@ -189,8 +257,23 @@ describe('Account routes', () => {
     });
 
     expect(response.status).toBe(200);
-    const row = sqlite.prepare(`SELECT oauth_provider FROM ${USER_TABLE}`).get() as any;
-    expect(row.oauth_provider).toBeNull();
+    const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+    expect(identities).toHaveLength(0);
+  });
+
+  it('disconnects a way in when another one is left', async () => {
+    insertUser();
+    insertIdentity('google', 'google-sub-1');
+    insertIdentity('apple', 'apple-sub-1');
+    token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+
+    const response = await request('POST', '/api/auth/calisthenics_care/account/provider/disconnect', {
+      provider: 'google',
+    });
+
+    expect(response.status).toBe(200);
+    const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+    expect(identities.map(row => row.provider)).toEqual(['apple']);
   });
 
   it('ends every session', async () => {
@@ -227,14 +310,127 @@ describe('Account routes', () => {
 
   it('deletes the account', async () => {
     insertUser({ password_hash: await hashPassword('StrongPass1') });
+    insertIdentity('google', 'google-sub-1');
     token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
 
     const response = await request('DELETE', '/api/auth/calisthenics_care/account', { password: 'StrongPass1' });
 
     expect(response.status).toBe(200);
-    const row = sqlite.prepare(`SELECT status, email, oauth_provider FROM ${USER_TABLE}`).get() as any;
+    const row = sqlite.prepare(`SELECT status, email FROM ${USER_TABLE}`).get() as any;
     expect(row.status).toBe('deleted');
     expect(row.email).toBe('deleted-user-1@deleted.invalid');
-    expect(row.oauth_provider).toBeNull();
+    const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+    expect(identities).toHaveLength(0);
+  });
+
+  it('answers accountCreated when the Apple sign-in opens an account', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ keys: [appleJwk as any] })));
+    const rawNonce = 'a-fresh-nonce-value-0001';
+    const identityToken = await signAppleToken({
+      iss: 'https://appleid.apple.com',
+      aud: APPLE_BUNDLE,
+      sub: 'apple-sub-1',
+      email: 'member@example.com',
+      email_verified: 'true',
+      nonce: await sha256Hex(rawNonce),
+      exp: Math.floor(Date.now() / 1000) + 600,
+    });
+
+    const response = await request('POST', '/api/auth/calisthenics_care/apple', {
+      identityToken,
+      nonce: rawNonce,
+    }, false);
+
+    expect(response.status).toBe(200);
+    const body = await response.json() as any;
+    expect(body.success).toBe(true);
+    expect(body.data.accountCreated).toBe(true);
+    expect(body.data.accessToken).toBeTruthy();
+    expect(body.data.refreshToken).toBeTruthy();
+
+    const identities = sqlite.prepare(`SELECT provider, provider_user_id FROM provider_identities`).all() as any[];
+    expect(identities).toEqual([{ provider: 'apple', provider_user_id: 'apple-sub-1' }]);
+  });
+
+  it('refuses an Apple sign-in whose nonce does not match the token', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ keys: [appleJwk as any] })));
+    const identityToken = await signAppleToken({
+      iss: 'https://appleid.apple.com',
+      aud: APPLE_BUNDLE,
+      sub: 'apple-sub-1',
+      email: 'member@example.com',
+      email_verified: 'true',
+      nonce: await sha256Hex('another-nonce-value-0002'),
+      exp: Math.floor(Date.now() / 1000) + 600,
+    });
+
+    const response = await request('POST', '/api/auth/calisthenics_care/apple', {
+      identityToken,
+      nonce: 'a-fresh-nonce-value-0001',
+    }, false);
+
+    expect(response.status).toBe(401);
+    const body = await response.json() as any;
+    expect(body.error).toContain('nonce');
+  });
+
+  it('joins the Apple identity to an account that already has a Google one', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ keys: [appleJwk as any] })));
+    insertUser();
+    insertIdentity('google', 'google-sub-1');
+    const rawNonce = 'a-fresh-nonce-value-0004';
+    const identityToken = await signAppleToken({
+      iss: 'https://appleid.apple.com',
+      aud: APPLE_BUNDLE,
+      sub: 'apple-sub-1',
+      email: 'member@example.com',
+      email_verified: 'true',
+      nonce: await sha256Hex(rawNonce),
+      exp: Math.floor(Date.now() / 1000) + 600,
+    });
+
+    const response = await request('POST', '/api/auth/calisthenics_care/apple', {
+      identityToken,
+      nonce: rawNonce,
+    }, false);
+
+    expect(response.status).toBe(200);
+    const body = await response.json() as any;
+    // The account already existed, so nothing new was opened.
+    expect(body.data.accountCreated).toBe(false);
+    expect(body.data.user.email).toBe('member@example.com');
+
+    const identities = sqlite.prepare(`SELECT provider FROM provider_identities ORDER BY provider`).all() as any[];
+    expect(identities.map(row => row.provider)).toEqual(['apple', 'google']);
+  });
+
+  it('refuses a replayed Apple identity token', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ keys: [appleJwk as any] })));
+    const rawNonce = 'a-fresh-nonce-value-0003';
+    const identityToken = await signAppleToken({
+      iss: 'https://appleid.apple.com',
+      aud: APPLE_BUNDLE,
+      sub: 'apple-sub-1',
+      email: 'member@example.com',
+      email_verified: 'true',
+      nonce: await sha256Hex(rawNonce),
+      exp: Math.floor(Date.now() / 1000) + 600,
+    });
+
+    const first = await request('POST', '/api/auth/calisthenics_care/apple', {
+      identityToken,
+      nonce: rawNonce,
+    }, false);
+    expect(first.status).toBe(200);
+
+    // The same token and the same nonce a second time: the nonce was already used.
+    const replayed = await request('POST', '/api/auth/calisthenics_care/apple', {
+      identityToken,
+      nonce: rawNonce,
+    }, false);
+
+    expect(replayed.status).toBe(401);
+    const body = await replayed.json() as any;
+    expect(body.error).toContain('already been used');
   });
 });

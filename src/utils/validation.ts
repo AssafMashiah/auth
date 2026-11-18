@@ -232,6 +232,11 @@ export const googleSignInSchema = z.object({
 
 export const appleSignInSchema = z.object({
   identityToken: z.string().min(20).max(10000),
+  /**
+   * The raw nonce the client made for this attempt. The token carries its SHA-256 hash;
+   * the service hashes this value the same way and compares them.
+   */
+  nonce: z.string().min(16).max(200),
   authorizationCode: z.string().max(2000).optional(),
   deviceName: z.string().min(1).max(120).optional(),
   fullName: z

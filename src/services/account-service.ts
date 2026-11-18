@@ -10,6 +10,7 @@ import { authService } from './auth-service';
 import { emailConfirmationService } from './email-confirmation-service';
 import { emailService } from './email-service';
 import { projectService } from './project-service';
+import { providerIdentityService } from './provider-identity-service';
 import { userService } from './user-service';
 
 /** A way in. One person, one account, however they came in. */
@@ -80,14 +81,17 @@ export class AccountService {
     currentDeviceName?: string | null
   ): Promise<AccountSummary> {
     const sessions = await authService.listSessions(env, project.id, user.id);
+    const identities = await providerIdentityService.list(env, project.id, user.id);
 
     const waysIn: WayIn[] = [{ type: 'password', connected: !!user.passwordHash }];
     for (const provider of PROVIDERS) {
-      const connected = user.oauthProvider === provider;
+      const identity = identities.find(item => item.provider === provider);
       waysIn.push({
         type: provider,
-        connected,
-        ...(connected ? { detail: user.email } : {}),
+        connected: !!identity,
+        // The address the provider shared (the private relay address for a hidden Apple address),
+        // and the account's own address when the provider shared none.
+        ...(identity ? { detail: identity.email || user.email } : {}),
       });
     }
 
@@ -286,7 +290,8 @@ export class AccountService {
   }
 
   /**
-   * Remove a provider identity from the account. Refused when the account would be left with no way in.
+   * Remove a provider identity from the account. Refused when the account would be left with no way in:
+   * the password counts, and so does another provider identity.
    */
   async disconnectProvider(
     env: Env,
@@ -297,20 +302,18 @@ export class AccountService {
     if (!PROVIDERS.includes(provider as WayInType)) {
       throw new BadRequestError('That is not a way in to disconnect');
     }
-    if (user.oauthProvider !== provider) {
+    const identity = await providerIdentityService.findForUser(env, project.id, user.id, provider);
+    if (!identity) {
       throw new BadRequestError(`${provider} is not connected to this account`);
     }
-    if (!user.passwordHash) {
+    const anotherWayIn = await providerIdentityService.hasWayInBesides(env, project.id, user, provider);
+    if (!anotherWayIn) {
       throw new BadRequestError(
         'Set a password before you disconnect this, or you will not be able to sign in again'
       );
     }
 
-    const updated = await userService.updateUser(env, project.userTableName, user.id, {
-      oauthProvider: null,
-      oauthProviderUserId: null,
-      oauthRawUserData: null,
-    });
+    await providerIdentityService.remove(env, project.id, user.id, provider);
 
     await auditService.logEvent(env, {
       projectId: project.id,
@@ -320,7 +323,7 @@ export class AccountService {
       eventData: { provider },
     });
 
-    return { user: updated };
+    return { user };
   }
 
   /**
@@ -372,6 +375,8 @@ export class AccountService {
 
     await authService.revokeAllUserTokens(env, project.id, user.id);
 
+    // Every way in that is not a password goes with the account.
+    await providerIdentityService.removeAll(env, project.id, user.id);
     await userService.removeIdentity(env, project.userTableName, user.id);
 
     await auditService.logEvent(env, {

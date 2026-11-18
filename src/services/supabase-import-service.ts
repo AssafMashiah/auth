@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { Env, User } from '../types';
 import { userService } from './user-service';
+import { providerIdentityService } from './provider-identity-service';
 import { auditService } from './audit-service';
 import { sanitizeTableName } from '../utils/helpers';
 
@@ -155,9 +156,10 @@ export class SupabaseImportService {
     displayName: string | null;
     avatarUrl: string | null;
     metadata: string | null;
-    oauthProvider: string | null;
-    oauthProviderUserId: string | null;
-    oauthRawUserData: string | null;
+    /** The provider identity to link, kept out of the user table. */
+    provider: string | null;
+    providerUserId: string | null;
+    providerRawUserData: string | null;
   } {
     // NOTE: Supabase Admin API does NOT expose encrypted_password for security reasons
     // Users will need to reset their passwords after migration
@@ -170,9 +172,9 @@ export class SupabaseImportService {
       displayName: null,
       avatarUrl: null,
       metadata: null,
-      oauthProvider: null,
-      oauthProviderUserId: null,
-      oauthRawUserData: null,
+      provider: null,
+      providerUserId: null,
+      providerRawUserData: null,
     };
 
     // Preserve user ID if requested
@@ -208,12 +210,13 @@ export class SupabaseImportService {
       }
     }
 
-    // Handle OAuth identities
+    // Handle OAuth identities. Only the first one is kept, as before; it is linked in the shared
+    // provider_identities table, not in the per-project user table.
     if (options.preserveOAuth && supabaseUser.identities && supabaseUser.identities.length > 0) {
       const primaryIdentity = supabaseUser.identities[0];
-      user.oauthProvider = primaryIdentity.provider || null;
-      user.oauthProviderUserId = primaryIdentity.id || null;
-      user.oauthRawUserData = JSON.stringify(primaryIdentity.identity_data || {});
+      user.provider = primaryIdentity.provider || null;
+      user.providerUserId = primaryIdentity.id || null;
+      user.providerRawUserData = JSON.stringify(primaryIdentity.identity_data || {});
     }
 
     return user;
@@ -351,11 +354,10 @@ export class SupabaseImportService {
               await env.DB.prepare(`
                 INSERT INTO ${safeName} (
                   id, email, email_verified, phone, phone_verified,
-                  password_hash, oauth_provider, oauth_provider_user_id,
-                  oauth_raw_user_data, display_name, avatar_url, metadata,
+                  password_hash, display_name, avatar_url, metadata,
                   created_at, updated_at, last_login_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               `).bind(
                 id,
                 userData.email,
@@ -363,9 +365,6 @@ export class SupabaseImportService {
                 userData.phone,
                 userData.phoneVerified ? 1 : 0,
                 userData.passwordHash,
-                userData.oauthProvider,
-                userData.oauthProviderUserId,
-                userData.oauthRawUserData,
                 userData.displayName,
                 userData.avatarUrl,
                 userData.metadata,
@@ -373,6 +372,15 @@ export class SupabaseImportService {
                 supabaseUser.updated_at,
                 lastSignInAt
               ).run();
+
+              // The provider identity lives in the shared table, so one account may hold several ways in.
+              if (userData.provider && userData.providerUserId) {
+                await providerIdentityService.link(env, projectId, id, userData.provider, userData.providerUserId, {
+                  email: userData.email,
+                  emailVerified: userData.emailVerified,
+                  rawUserData: userData.providerRawUserData,
+                });
+              }
 
               result.imported++;
             } catch (error: any) {

@@ -1,6 +1,7 @@
 import type { Env, User } from '../types';
 import { NotFoundError, BadRequestError } from '../utils/errors';
 import { userService } from './user-service';
+import { providerIdentityService, type ProviderIdentity } from './provider-identity-service';
 import { projectService } from './project-service';
 import { passwordResetService } from './password-reset-service';
 import { emailService } from './email-service';
@@ -43,16 +44,21 @@ export interface UserDetailRow extends Omit<UserListRow, 'providers'> {
  *
  * Rules:
  * - "password" included if passwordHash is set
- * - The oauthProvider value (google/github/microsoft) included when set
- * - Order: password first, then oauth provider
+ * - Every linked provider identity included (google, apple, ...)
+ * - Order: password first, then the provider identities
  */
-export function computeProviders(user: Pick<User, 'passwordHash' | 'oauthProvider'>): string[] {
+export function computeProviders(
+  user: Pick<User, 'passwordHash'>,
+  identities: ProviderIdentity[] = [],
+): string[] {
   const out: string[] = [];
   if (user.passwordHash) {
     out.push('password');
   }
-  if (user.oauthProvider) {
-    out.push(user.oauthProvider);
+  for (const identity of identities) {
+    if (!out.includes(identity.provider)) {
+      out.push(identity.provider);
+    }
   }
   return out;
 }
@@ -60,28 +66,29 @@ export function computeProviders(user: Pick<User, 'passwordHash' | 'oauthProvide
 /**
  * Format a user row for the admin list endpoint (A1).
  */
-export function formatUserListRow(user: User): UserListRow {
+export function formatUserListRow(user: User, identities: ProviderIdentity[] = []): UserListRow {
   return {
     id: user.id,
     email: user.email,
     displayName: user.displayName,
     status: user.status,
     lastLoginAt: user.lastLoginAt,
-    providers: computeProviders(user),
+    providers: computeProviders(user, identities),
   };
 }
 
 /**
  * Format a user row for the admin detail endpoint (A2) with expanded
- * providers (provider + linkedAt).
+ * providers (provider + linkedAt). The link time is the moment the provider
+ * identity was linked, not the moment the account was made.
  */
-export function formatUserDetailRow(user: User): UserDetailRow {
+export function formatUserDetailRow(user: User, identities: ProviderIdentity[] = []): UserDetailRow {
   const providers: UserProviderEntry[] = [];
   if (user.passwordHash) {
     providers.push({ provider: 'password', linkedAt: user.createdAt });
   }
-  if (user.oauthProvider) {
-    providers.push({ provider: user.oauthProvider, linkedAt: user.createdAt });
+  for (const identity of identities) {
+    providers.push({ provider: identity.provider, linkedAt: identity.linkedAt });
   }
 
   return {
@@ -139,7 +146,8 @@ export async function changeUserStatus(
     },
   });
 
-  return formatUserListRow(updated);
+  const identities = await providerIdentityService.list(env, projectId, userId);
+  return formatUserListRow(updated, identities);
 }
 
 /**

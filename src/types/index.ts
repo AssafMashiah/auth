@@ -141,6 +141,8 @@ export interface CreateOAuthProviderData {
 }
 
 // User types (for dynamic user tables)
+// The provider identities (Google, Apple) are not here: they live in the shared
+// `provider_identities` table, so one account may hold several ways in.
 export interface User {
   id: string;
   email: string;
@@ -148,9 +150,6 @@ export interface User {
   phone: string | null;
   phoneVerified: boolean;
   passwordHash: string | null;
-  oauthProvider: string | null;
-  oauthProviderUserId: string | null;
-  oauthRawUserData: string | null;
   displayName: string | null;
   avatarUrl: string | null;
   metadata: string | null;
