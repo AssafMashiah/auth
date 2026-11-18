@@ -3,6 +3,7 @@ import { projectService } from './project-service';
 import { userService } from './user-service';
 import { providerIdentityService } from './provider-identity-service';
 import { hashNonce, signInNonceService } from './sign-in-nonce-service';
+import { appleGrantService } from './apple-grant-service';
 import { jwtService } from './jwt-service';
 import { authService } from './auth-service';
 import { AuthenticationError, BadRequestError, NotFoundError } from '../utils/errors';
@@ -122,6 +123,11 @@ export class AppleService {
       identityToken: string;
       /** The raw nonce the app made for this attempt. */
       nonce: string;
+      /**
+       * The authorization code Apple hands the app on the first authorization. It may be used
+       * once, and it is what lets the service end the grant at Apple later.
+       */
+      authorizationCode?: string;
       fullName?: { givenName?: string | null; familyName?: string | null } | null;
     },
     options: { now?: number; fetchKeys?: () => Promise<{ keys: Jwk[] }>; deviceName?: string } = {},
@@ -182,10 +188,50 @@ export class AppleService {
     }
     if (user.status !== 'active') throw new AuthenticationError('Account is not active');
 
+    // The authorization code may be used once, and it is what lets the service end the grant at
+    // Apple later. It is only taken once the account behind the Apple identity is known.
+    if (data.authorizationCode) {
+      await appleGrantService.consumeAuthorizationCode(env, projectId, data.authorizationCode);
+      await this.keepGrant(env, projectId, user.id, claims.sub, data.authorizationCode);
+    }
+
     await userService.updateLastLogin(env, table, user.id);
     const accessToken = await jwtService.generateAccessToken(project, user.id, user.email);
     const refreshToken = await authService.issueRefreshToken(env, projectId, user.id, options.deviceName);
     return { user, accessToken, refreshToken, accountCreated };
+  }
+
+  /**
+   * Keep the grant at Apple for the account that signed in.
+   *
+   * A grant the service cannot end is still a grant: the row says so instead of claiming that
+   * something was revoked. The member is signed in either way: Apple already granted the sign-in.
+   */
+  private async keepGrant(
+    env: Env,
+    projectId: string,
+    userId: string,
+    providerSub: string,
+    code: string,
+  ): Promise<void> {
+    if (!appleGrantService.isConfigured(env, projectId)) {
+      await appleGrantService.recordGrant(
+        env, projectId, userId, providerSub, null, 'not_configured',
+        'Apple sign-in credentials are not configured, so the grant at Apple cannot be ended.',
+      );
+      return;
+    }
+
+    try {
+      const refreshToken = await appleGrantService.exchangeAuthorizationCode(env, projectId, code);
+      await appleGrantService.recordGrant(env, projectId, userId, providerSub, refreshToken, 'open', null);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'the reason is unknown';
+      await appleGrantService.recordGrant(
+        env, projectId, userId, providerSub, null, 'not_configured',
+        `Apple did not exchange the authorization code: ${reason}`,
+      );
+    }
   }
 }
 

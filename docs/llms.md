@@ -347,7 +347,8 @@ const result = await response.json();
 //   waysIn: [ { type: 'password', connected: true },
 //              { type: 'google', connected: true, detail: 'user@example.com' },
 //              { type: 'apple', connected: true, detail: 'relay@privaterelay.appleid.com' } ],
-//   devices: [ { id, deviceName, userAgent, lastUsedAt, createdAt, current } ]
+//   devices: [ { id, deviceName, userAgent, lastUsedAt, createdAt, current } ],
+//   appleGrant: { status: 'none' | 'open' | 'ended' | 'not_configured', endedAt: null }
 // } }
 ```
 ----------------------------------------
@@ -407,7 +408,7 @@ const result = await response.json();
 
 ----------------------------------------
 TITLE: Disconnect A Way In
-DESCRIPTION: Remove a provider identity from the account. Refused when the account would be left with no way in: the guard counts every way in that would remain, the password and the other providers alike.
+DESCRIPTION: Remove a provider identity from the account. Refused when the account would be left with no way in: the guard counts every way in that would remain, the password and the other providers alike. When Apple is disconnected, the grant at Apple is ended first, if Apple allows it; the answer tells the member the truth either way.
 ```typescript
 // POST /api/auth/:projectId/account/provider/disconnect
 // Requires: Bearer access token
@@ -418,7 +419,12 @@ const response = await fetch('https://your-worker.com/api/auth/PROJECT_ID/accoun
 });
 
 const result = await response.json();
-// result: { success: true, message: 'google is no longer connected to this account' }
+// result: { success: true, data: { appleGrant: { status: 'none', endedAt: null } },
+//           message: 'google is no longer connected to this account' }
+//
+// With provider: 'apple' the message is one of:
+//   'Apple is no longer connected to this account, and the grant at Apple has ended.'
+//   'Apple is no longer connected to this account. The grant at Apple ends when you remove the app in your Apple account settings.'
 ```
 ----------------------------------------
 

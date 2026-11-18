@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import app from '../../src/index';
 import { jwtService } from '../../src/services/jwt-service';
 import { emailService } from '../../src/services/email-service';
+import { recordGrant } from '../../src/services/apple-grant-service';
 import { hashPassword } from '../../src/utils/crypto';
 import type { Env, Project } from '../../src/types';
 
@@ -41,6 +42,8 @@ const enc = (obj: object) => b64url(new TextEncoder().encode(JSON.stringify(obj)
 
 let appleKeys: CryptoKeyPair;
 let appleJwk: JsonWebKey & { kid: string };
+/** A .p8 key made for this test run; no credential is kept in the repository. */
+let p8 = '';
 
 beforeAll(async () => {
   appleKeys = (await crypto.subtle.generateKey(
@@ -49,6 +52,15 @@ beforeAll(async () => {
     ['sign', 'verify'],
   )) as CryptoKeyPair;
   appleJwk = { ...(await crypto.subtle.exportKey('jwk', appleKeys.publicKey)), kid: 'test-key' } as any;
+
+  const pair = (await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify'],
+  )) as CryptoKeyPair;
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
+  const body = btoa(String.fromCharCode(...pkcs8));
+  p8 = `-----BEGIN PRIVATE KEY-----\n${body.match(/.{1,64}/g)!.join('\n')}\n-----END PRIVATE KEY-----\n`;
 });
 
 const sha256Hex = async (value: string) => {
@@ -163,6 +175,11 @@ describe('Account routes', () => {
       DB: d1(sqlite),
       EMAIL_CONFIRMATION_BASE_URL: 'https://health.sharpthought.app',
       APPLE_AUDIENCES: JSON.stringify({ calisthenics_care: [APPLE_BUNDLE] }),
+      APPLE_CLIENT_ID: APPLE_BUNDLE,
+      APPLE_TEAM_ID: 'TEAM123456',
+      APPLE_KEY_ID: 'KEY1234567',
+      APPLE_PRIVATE_KEY: p8,
+      ENCRYPTION_KEY: 'a-synthetic-encryption-key-for-tests',
     } as unknown as Env;
     vi.spyOn(emailService, 'sendProjectTemplate').mockResolvedValue(undefined);
     vi.spyOn(emailService, 'sendConfirmationEmail').mockResolvedValue(undefined);
@@ -274,6 +291,62 @@ describe('Account routes', () => {
     expect(response.status).toBe(200);
     const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
     expect(identities.map(row => row.provider)).toEqual(['apple']);
+  });
+
+  it('answers the grant at Apple when Apple is disconnected', async () => {
+    insertUser({ password_hash: await hashPassword('StrongPass1') });
+    insertIdentity('apple', 'apple-sub-1');
+    await recordGrant(env, 'calisthenics_care', 'user-1', 'apple-sub-1', 'the-refresh-token', 'open', null);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+    token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+
+    const response = await request('POST', '/api/auth/calisthenics_care/account/provider/disconnect', {
+      provider: 'apple',
+    });
+    const body = await response.json() as any;
+
+    expect(response.status).toBe(200);
+    expect(body.data.appleGrant.status).toBe('ended');
+    expect(body.data.appleGrant.endedAt).toBeTruthy();
+    expect(body.message).toBe(
+      'Apple is no longer connected to this account, and the grant at Apple has ended.',
+    );
+    const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+    expect(identities).toHaveLength(0);
+  });
+
+  it('tells the truth when the grant at Apple did not end', async () => {
+    insertUser({ password_hash: await hashPassword('StrongPass1') });
+    insertIdentity('apple', 'apple-sub-1');
+    await recordGrant(env, 'calisthenics_care', 'user-1', 'apple-sub-1', 'the-refresh-token', 'open', null);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('invalid_request', { status: 400 })));
+    token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+
+    const response = await request('POST', '/api/auth/calisthenics_care/account/provider/disconnect', {
+      provider: 'apple',
+    });
+    const body = await response.json() as any;
+
+    expect(response.status).toBe(200);
+    expect(body.data.appleGrant.status).toBe('open');
+    expect(body.data.appleGrant.endedAt).toBeNull();
+    expect(body.message).toBe(
+      'Apple is no longer connected to this account. The grant at Apple ends when you remove the app in your Apple account settings.',
+    );
+    // The way in comes off either way.
+    const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+    expect(identities).toHaveLength(0);
+  });
+
+  it('carries the grant at Apple in the account summary', async () => {
+    insertUser();
+    token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+
+    const response = await request('GET', '/api/auth/calisthenics_care/account');
+    const body = await response.json() as any;
+
+    expect(response.status).toBe(200);
+    expect(body.data.appleGrant).toEqual({ status: 'none', endedAt: null });
   });
 
   it('ends every session', async () => {

@@ -1,5 +1,6 @@
 import type { Env } from '../types';
 import { AuthenticationError } from '../utils/errors';
+import { sha256Hex } from '../utils/crypto';
 
 /**
  * Sign-in nonces.
@@ -14,8 +15,7 @@ import { AuthenticationError } from '../utils/errors';
 
 /** The hash of a raw nonce: SHA-256, lowercase hex. */
 export async function hashNonce(rawNonce: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rawNonce));
-  return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+  return sha256Hex(rawNonce);
 }
 
 export class SignInNonceService {

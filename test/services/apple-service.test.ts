@@ -4,6 +4,7 @@ import { projectService } from '../../src/services/project-service';
 import { userService } from '../../src/services/user-service';
 import { providerIdentityService } from '../../src/services/provider-identity-service';
 import { signInNonceService } from '../../src/services/sign-in-nonce-service';
+import { appleGrantService } from '../../src/services/apple-grant-service';
 import { jwtService } from '../../src/services/jwt-service';
 import { authService } from '../../src/services/auth-service';
 import { AuthenticationError } from '../../src/utils/errors';
@@ -225,5 +226,72 @@ describe('AppleService.signIn', () => {
       .rejects.toThrow(/not configured/);
     vi.spyOn(providerIdentityService, 'findUserByProvider').mockResolvedValue(active({ status: 'suspended' }) as any);
     await expect(signIn()).rejects.toThrow(/not active/);
+  });
+
+  describe('the authorization code', () => {
+    beforeEach(() => {
+      vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(null);
+      vi.spyOn(appleGrantService, 'consumeAuthorizationCode').mockResolvedValue();
+      vi.spyOn(appleGrantService, 'isConfigured').mockReturnValue(true);
+      vi.spyOn(appleGrantService, 'exchangeAuthorizationCode').mockResolvedValue('the-refresh-token');
+      vi.spyOn(appleGrantService, 'recordGrant').mockResolvedValue();
+    });
+
+    it('exchanges the code and keeps the grant', async () => {
+      const result = await signIn({ authorizationCode: 'the-code' });
+
+      expect(result.accessToken).toBe('access');
+      expect(appleGrantService.consumeAuthorizationCode).toHaveBeenCalledWith(env, 'marginalia', 'the-code');
+      expect(appleGrantService.exchangeAuthorizationCode).toHaveBeenCalledWith(env, 'marginalia', 'the-code');
+      expect(appleGrantService.recordGrant).toHaveBeenCalledWith(
+        env, 'marginalia', 'u1', 'apple-sub-1', 'the-refresh-token', 'open', null,
+      );
+    });
+
+    it('refuses a code that was already used', async () => {
+      vi.spyOn(appleGrantService, 'consumeAuthorizationCode').mockRejectedValue(
+        new AuthenticationError('This authorization code has already been used. Sign in again.'),
+      );
+
+      await expect(signIn({ authorizationCode: 'the-code' }))
+        .rejects.toThrow('This authorization code has already been used. Sign in again.');
+      expect(appleGrantService.recordGrant).not.toHaveBeenCalled();
+    });
+
+    it('keeps a sign-in without a code exactly as it was', async () => {
+      const result = await signIn();
+
+      expect(result.accessToken).toBe('access');
+      expect(appleGrantService.consumeAuthorizationCode).not.toHaveBeenCalled();
+      expect(appleGrantService.exchangeAuthorizationCode).not.toHaveBeenCalled();
+      expect(appleGrantService.recordGrant).not.toHaveBeenCalled();
+    });
+
+    it('signs the member in even when the exchange fails', async () => {
+      vi.spyOn(appleGrantService, 'exchangeAuthorizationCode').mockRejectedValue(
+        new Error('Apple did not accept the authorization code (status 400)'),
+      );
+
+      const result = await signIn({ authorizationCode: 'the-code' });
+
+      expect(result.accessToken).toBe('access');
+      expect(result.refreshToken).toBe('refresh');
+      expect(appleGrantService.recordGrant).toHaveBeenCalledWith(
+        env, 'marginalia', 'u1', 'apple-sub-1', null, 'not_configured',
+        expect.stringContaining('Apple did not accept the authorization code'),
+      );
+    });
+
+    it('keeps the grant unended when no credential is configured', async () => {
+      vi.spyOn(appleGrantService, 'isConfigured').mockReturnValue(false);
+
+      await signIn({ authorizationCode: 'the-code' });
+
+      expect(appleGrantService.exchangeAuthorizationCode).not.toHaveBeenCalled();
+      expect(appleGrantService.recordGrant).toHaveBeenCalledWith(
+        env, 'marginalia', 'u1', 'apple-sub-1', null, 'not_configured',
+        expect.stringContaining('not configured'),
+      );
+    });
   });
 });

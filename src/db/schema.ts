@@ -388,6 +388,46 @@ export const usedNonces = sqliteTable('used_nonces', {
 }));
 
 // ============================================================
+// APPLE GRANTS
+// ============================================================
+// The grant at Apple: the refresh token the service holds for an Apple subject, and whether the
+// grant is still open or was ended. One row per Apple subject in a project.
+
+export const appleGrants = sqliteTable('apple_grants', {
+  id: text('id').primaryKey().$defaultFn(() => sql`${generateId}`),
+  projectId: text('project_id').notNull(),
+  userId: text('user_id').notNull(),
+
+  providerSub: text('provider_sub').notNull(),
+  // The Apple refresh token, encrypted. Never the raw value.
+  refreshToken: text('refresh_token'),
+  clientId: text('client_id'),
+  createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+  // The moment Apple confirmed the revocation. Null until then.
+  endedAt: text('ended_at'),
+  status: text('status').notNull().default('open'),
+  // Why the grant is not ended, in words a member may read. Null when it is ended.
+  detail: text('detail'),
+}, (table) => ({
+  // One Apple subject holds one grant in one project.
+  projectSubUnique: unique().on(table.projectId, table.providerSub),
+  userIdx: index('idx_apple_grants_user').on(table.projectId, table.userId),
+}));
+
+// ============================================================
+// USED AUTHORIZATION CODES
+// ============================================================
+// An Apple authorization code may be used once. Only its hash is kept.
+
+export const usedAuthorizationCodes = sqliteTable('used_authorization_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  projectId: text('project_id').notNull(),
+  usedAt: text('used_at').default(sql`CURRENT_TIMESTAMP`),
+}, (table) => ({
+  usedAtIdx: index('idx_used_authorization_codes_used_at').on(table.usedAt),
+}));
+
+// ============================================================
 // USER TABLE METADATA
 // ============================================================
 
@@ -444,3 +484,9 @@ export type InsertProviderIdentity = typeof providerIdentities.$inferInsert;
 
 export type UsedNonce = typeof usedNonces.$inferSelect;
 export type InsertUsedNonce = typeof usedNonces.$inferInsert;
+
+export type AppleGrant = typeof appleGrants.$inferSelect;
+export type InsertAppleGrant = typeof appleGrants.$inferInsert;
+
+export type UsedAuthorizationCode = typeof usedAuthorizationCodes.$inferSelect;
+export type InsertUsedAuthorizationCode = typeof usedAuthorizationCodes.$inferInsert;

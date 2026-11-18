@@ -479,6 +479,7 @@ export const apiEndpoints: APIEndpoint[] = [
                 current: true,
               },
             ],
+            appleGrant: { status: 'none', endedAt: null },
           },
         },
       },
@@ -567,7 +568,7 @@ export const apiEndpoints: APIEndpoint[] = [
     method: 'POST',
     path: '/api/auth/:projectId/account/provider/disconnect',
     title: 'Disconnect A Way In',
-    description: 'Remove a provider identity from the account. Refused when the account would be left with no way in: the guard counts every way in that would remain, the password and the other providers alike.',
+    description: 'Remove a provider identity from the account. Refused when the account would be left with no way in: the guard counts every way in that would remain, the password and the other providers alike. When Apple is disconnected, the grant at Apple is ended first, if Apple allows it; the answer tells the truth either way.',
     category: 'User Auth',
     authentication: 'JWT Bearer',
     headers: {
@@ -582,7 +583,29 @@ export const apiEndpoints: APIEndpoint[] = [
       {
         status: 200,
         description: 'The way in is removed',
-        example: { success: true, message: 'google is no longer connected to this account' },
+        example: {
+          success: true,
+          data: { appleGrant: { status: 'none', endedAt: null } },
+          message: 'google is no longer connected to this account',
+        },
+      },
+      {
+        status: 200,
+        description: 'Apple is disconnected and the grant at Apple ended',
+        example: {
+          success: true,
+          data: { appleGrant: { status: 'ended', endedAt: '2026-11-18T12:00:00.000Z' } },
+          message: 'Apple is no longer connected to this account, and the grant at Apple has ended.',
+        },
+      },
+      {
+        status: 200,
+        description: 'Apple is disconnected and the grant at Apple is still open',
+        example: {
+          success: true,
+          data: { appleGrant: { status: 'open', endedAt: null } },
+          message: 'Apple is no longer connected to this account. The grant at Apple ends when you remove the app in your Apple account settings.',
+        },
       },
       { status: 400, description: 'That way in is not connected, or the account would be left with no way in at all', example: { success: false, error: 'Set a password before you disconnect this, or you will not be able to sign in again' } },
     ],

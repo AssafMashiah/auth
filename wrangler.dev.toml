@@ -28,11 +28,26 @@ name = "EMAIL"
 
 # Secrets (set these via wrangler secret put <SECRET_NAME> --env dev)
 # Same secrets needed as production but with different values for dev.
+#
+# - APPLE_PRIVATE_KEY: the Apple .p8 private key, the secret that signs the client secret Apple
+#   expects. It never enters this file.
+#   Set with: wrangler secret put APPLE_PRIVATE_KEY --env dev
 
 [vars]
 # Native Sign in with Apple: identity-token audiences (bundle ids) per project.
 # The same list the production worker uses, so the dev environment is not left behind.
 APPLE_AUDIENCES = '{"marginalia":["app.sharpthought.journal"],"calisthenics_care":["app.sharpthought.health"]}'
+# Sign in with Apple: the credential the service needs to end a grant at Apple.
+# - APPLE_CLIENT_ID: the Services ID of the app (its bundle id). One value, or a JSON map of
+#   project id to Services ID when the worker serves more than one app.
+# - APPLE_TEAM_ID: the Apple developer team id; the "iss" of the client secret.
+# - APPLE_KEY_ID: the id of the .p8 key; the "kid" of the client secret.
+# - APPLE_PRIVATE_KEY: the .p8 private key itself, a secret and never a var:
+#     wrangler secret put APPLE_PRIVATE_KEY --env dev
+#   Without these the Apple sign-in keeps working and the grant at Apple stays not_configured.
+APPLE_CLIENT_ID = ""
+APPLE_TEAM_ID = ""
+APPLE_KEY_ID = ""
 
 [observability]
 enabled = true

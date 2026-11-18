@@ -11,6 +11,7 @@ import { emailConfirmationService } from './email-confirmation-service';
 import { emailService } from './email-service';
 import { projectService } from './project-service';
 import { providerIdentityService } from './provider-identity-service';
+import { appleGrantService, type AppleGrant } from './apple-grant-service';
 import { userService } from './user-service';
 
 /** A way in. One person, one account, however they came in. */
@@ -44,6 +45,8 @@ export interface AccountSummary {
   };
   waysIn: WayIn[];
   devices: Device[];
+  /** How the grant at Apple stands for this account. */
+  appleGrant: AppleGrant;
 }
 
 export interface SetPasswordInput {
@@ -113,6 +116,7 @@ export class AccountService {
         createdAt: session.createdAt,
         current: !!currentDeviceName && session.deviceName === currentDeviceName,
       })),
+      appleGrant: await appleGrantService.appleGrantStatus(env, project.id, user.id),
     };
   }
 
@@ -292,13 +296,16 @@ export class AccountService {
   /**
    * Remove a provider identity from the account. Refused when the account would be left with no way in:
    * the password counts, and so does another provider identity.
+   *
+   * When the way in is Apple, the grant at Apple is ended first, if Apple allows it. The way in
+   * comes off either way: the answer tells the member the truth about the grant.
    */
   async disconnectProvider(
     env: Env,
     project: Project,
     user: User,
     provider: string
-  ): Promise<{ user: User }> {
+  ): Promise<{ user: User; appleGrant: AppleGrant }> {
     if (!PROVIDERS.includes(provider as WayInType)) {
       throw new BadRequestError('That is not a way in to disconnect');
     }
@@ -313,6 +320,14 @@ export class AccountService {
       );
     }
 
+    let appleGrant: AppleGrant;
+    if (provider === 'apple') {
+      const outcome = await this.endGrantAtApple(env, project.id, user.id);
+      appleGrant = { status: outcome.status, endedAt: outcome.endedAt };
+    } else {
+      appleGrant = await appleGrantService.appleGrantStatus(env, project.id, user.id);
+    }
+
     await providerIdentityService.remove(env, project.id, user.id, provider);
 
     await auditService.logEvent(env, {
@@ -323,7 +338,30 @@ export class AccountService {
       eventData: { provider },
     });
 
-    return { user };
+    return { user, appleGrant };
+  }
+
+  /**
+   * End the grant at Apple, without ever claiming that it ended when it did not.
+   *
+   * The revocation may not block the caller: when Apple cannot be reached the way in still comes
+   * off, and the grant stays open.
+   */
+  private async endGrantAtApple(
+    env: Env,
+    projectId: string,
+    userId: string
+  ): Promise<{ status: AppleGrant['status']; endedAt: string | null; detail: string | null }> {
+    try {
+      return await appleGrantService.revokeGrantAtApple(env, projectId, userId);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'the reason is unknown';
+      return {
+        status: 'open',
+        endedAt: null,
+        detail: `The grant at Apple could not be ended: ${reason}`,
+      };
+    }
   }
 
   /**
@@ -374,6 +412,30 @@ export class AccountService {
     }
 
     await authService.revokeAllUserTokens(env, project.id, user.id);
+
+    // The grant at Apple ends with the account, if Apple allows it. The outcome is written down,
+    // so the record says whether the grant at Apple really ended or is still open.
+    const appleIdentity = await providerIdentityService.findForUser(env, project.id, user.id, 'apple');
+    if (appleIdentity) {
+      const outcome = await this.endGrantAtApple(env, project.id, user.id);
+      if (outcome.status === 'ended') {
+        await auditService.logEvent(env, {
+          projectId: project.id,
+          eventType: 'apple_grant_ended',
+          eventStatus: 'success',
+          userId: user.id,
+          eventData: { status: outcome.status, endedAt: outcome.endedAt },
+        });
+      } else {
+        await auditService.logEvent(env, {
+          projectId: project.id,
+          eventType: 'apple_grant_not_ended',
+          eventStatus: 'warning',
+          userId: user.id,
+          eventData: { status: outcome.status, reason: outcome.detail },
+        });
+      }
+    }
 
     // Every way in that is not a password goes with the account.
     await providerIdentityService.removeAll(env, project.id, user.id);

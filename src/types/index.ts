@@ -19,6 +19,10 @@ export interface Env {
   CF_ACCOUNT_ID?: string;
   CF_API_TOKEN?: string;
   APPLE_AUDIENCES?: string; // JSON: { "<projectId>": ["<bundle id>", ...] } for native Sign in with Apple
+  APPLE_CLIENT_ID?: string; // The Apple Services ID (the app's bundle id) the authorization code is exchanged for
+  APPLE_TEAM_ID?: string; // The Apple developer team id; the "iss" of the client secret
+  APPLE_KEY_ID?: string; // The id of the Apple private key; the "kid" of the client secret
+  APPLE_PRIVATE_KEY?: string; // The Apple .p8 private key (secret); it signs the client secret
   GOOGLE_AUDIENCES?: string; // JSON: { "<projectId>": ["<OAuth client id>", ...] } for Sign in with Google with an ID token
   PROJECT_SENDERS?: string; // JSON: { "<projectId>": { "email": "...", "name": "..." } }, the sender for ProjectMail sends only
 }

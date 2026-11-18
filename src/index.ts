@@ -1217,11 +1217,19 @@ app.post('/api/auth/:projectId/account/provider/disconnect', authMiddleware, asy
   const body = await parseJsonBody(c);
   const data = validate(disconnectProviderSchema, body);
 
-  await accountService.disconnectProvider(c.env, project, user, data.provider);
+  const result = await accountService.disconnectProvider(c.env, project, user, data.provider);
+
+  // The grant at Apple is told as it stands: only an answer from Apple ends it.
+  const message = data.provider === 'apple'
+    ? (result.appleGrant.status === 'ended'
+      ? 'Apple is no longer connected to this account, and the grant at Apple has ended.'
+      : 'Apple is no longer connected to this account. The grant at Apple ends when you remove the app in your Apple account settings.')
+    : `${data.provider} is no longer connected to this account`;
 
   return c.json({
     success: true,
-    message: `${data.provider} is no longer connected to this account`,
+    data: { appleGrant: result.appleGrant },
+    message,
   });
 });
 

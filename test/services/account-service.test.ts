@@ -1,11 +1,12 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountService } from '../../src/services/account-service';
 import { authService } from '../../src/services/auth-service';
 import { emailService } from '../../src/services/email-service';
 import { projectService } from '../../src/services/project-service';
+import { recordGrant } from '../../src/services/apple-grant-service';
 import { hashPassword, hashToken } from '../../src/utils/crypto';
 import type { Env, Project, User } from '../../src/types';
 
@@ -73,6 +74,20 @@ const project: Project = {
   updatedAt: '2026-01-01 00:00:00',
   createdBy: null,
 };
+
+/** A .p8 key made for this test run; no credential is kept in the repository. */
+let p8 = '';
+
+beforeAll(async () => {
+  const pair = (await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify'],
+  )) as CryptoKeyPair;
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
+  const body = btoa(String.fromCharCode(...pkcs8));
+  p8 = `-----BEGIN PRIVATE KEY-----\n${body.match(/.{1,64}/g)!.join('\n')}\n-----END PRIVATE KEY-----\n`;
+});
 
 describe('AccountService', () => {
   let sqlite: DatabaseSync;
@@ -146,7 +161,7 @@ describe('AccountService', () => {
     vi.spyOn(emailService, 'sendProjectTemplate').mockResolvedValue(undefined);
     vi.spyOn(emailService, 'sendConfirmationEmail').mockResolvedValue(undefined);
   });
-  afterEach(() => { vi.restoreAllMocks(); sqlite.close(); });
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sqlite.close(); });
 
   describe('summary', () => {
     it('lists the ways in and the devices, and marks the one the request came from', async () => {
@@ -375,6 +390,119 @@ describe('AccountService', () => {
 
       const row = sqlite.prepare(`SELECT status FROM ${USER_TABLE} WHERE id = ?`).get(user.id) as any;
       expect(row.status).toBe('deleted');
+    });
+  });
+
+  describe('the grant at Apple', () => {
+    /** The environment with the Apple credential, so the service may talk to Apple. */
+    const appleEnv = () => ({
+      ...env,
+      APPLE_CLIENT_ID: 'app.sharpthought.health',
+      APPLE_TEAM_ID: 'TEAM123456',
+      APPLE_KEY_ID: 'KEY1234567',
+      APPLE_PRIVATE_KEY: p8,
+      ENCRYPTION_KEY: 'a-synthetic-encryption-key-for-tests',
+    }) as unknown as Env;
+
+    const auditEvents = () =>
+      sqlite.prepare(
+        `SELECT event_type, event_data FROM audit_logs WHERE event_type LIKE 'apple_grant%' ORDER BY created_at`,
+      ).all() as any[];
+
+    it('carries the grant of the account in the summary', async () => {
+      const user = insertUser();
+      expect((await service.summary(env, project, user)).appleGrant)
+        .toEqual({ status: 'none', endedAt: null });
+
+      // An Apple way in is connected, but the service holds no grant it could end.
+      insertIdentity(user.id, 'apple', 'apple-sub-1');
+      expect((await service.summary(env, project, user)).appleGrant)
+        .toEqual({ status: 'not_configured', endedAt: null });
+
+      await recordGrant(appleEnv(), project.id, user.id, 'apple-sub-1', 'the-refresh-token', 'open', null);
+      expect((await service.summary(env, project, user)).appleGrant)
+        .toEqual({ status: 'open', endedAt: null });
+    });
+
+    it('ends the grant at Apple when Apple allows, and takes the way in off', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'apple', 'apple-sub-1');
+      await recordGrant(appleEnv(), project.id, user.id, 'apple-sub-1', 'the-refresh-token', 'open', null);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+
+      const result = await service.disconnectProvider(appleEnv(), project, user, 'apple');
+
+      expect(result.appleGrant.status).toBe('ended');
+      expect(result.appleGrant.endedAt).toBeTruthy();
+      const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+      expect(identities).toHaveLength(0);
+    });
+
+    it('says the truth when Apple does not allow, and still takes the way in off', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'apple', 'apple-sub-1');
+      await recordGrant(appleEnv(), project.id, user.id, 'apple-sub-1', 'the-refresh-token', 'open', null);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response('invalid_request', { status: 400 })));
+
+      const result = await service.disconnectProvider(appleEnv(), project, user, 'apple');
+
+      expect(result.appleGrant.status).toBe('open');
+      expect(result.appleGrant.endedAt).toBeNull();
+      const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+      expect(identities).toHaveLength(0);
+    });
+
+    it('takes a Google way in off without touching the grant at Apple', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'google', 'google-sub-1');
+      insertIdentity(user.id, 'apple', 'apple-sub-1');
+      await recordGrant(appleEnv(), project.id, user.id, 'apple-sub-1', 'the-refresh-token', 'open', null);
+      const fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+
+      const result = await service.disconnectProvider(appleEnv(), project, user, 'google');
+
+      expect(result.appleGrant).toEqual({ status: 'open', endedAt: null });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('ends the grant at Apple when the account goes, and writes it down', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'apple', 'apple-sub-1');
+      await recordGrant(appleEnv(), project.id, user.id, 'apple-sub-1', 'the-refresh-token', 'open', null);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })));
+
+      await service.deleteAccount(appleEnv(), project, user, { password: 'StrongPass1' });
+
+      const events = auditEvents();
+      expect(events.map(event => event.event_type)).toEqual(['apple_grant_ended']);
+      expect(JSON.stringify(events)).not.toContain('the-refresh-token');
+    });
+
+    it('writes down that the grant at Apple did not end', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'apple', 'apple-sub-1');
+      await recordGrant(appleEnv(), project.id, user.id, 'apple-sub-1', 'the-refresh-token', 'open', null);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response('invalid_request', { status: 400 })));
+
+      await service.deleteAccount(appleEnv(), project, user, { password: 'StrongPass1' });
+
+      const events = auditEvents();
+      expect(events.map(event => event.event_type)).toEqual(['apple_grant_not_ended']);
+      expect(JSON.parse(events[0].event_data).reason).toBeTruthy();
+      expect(JSON.stringify(events)).not.toContain('the-refresh-token');
+    });
+
+    it('says the grant did not end when no credential is configured', async () => {
+      const user = insertUser({ passwordHash: await hashPassword('StrongPass1') });
+      insertIdentity(user.id, 'apple', 'apple-sub-1');
+      await recordGrant(appleEnv(), project.id, user.id, 'apple-sub-1', 'the-refresh-token', 'open', null);
+
+      await service.deleteAccount(env, project, user, { password: 'StrongPass1' });
+
+      const events = auditEvents();
+      expect(events.map(event => event.event_type)).toEqual(['apple_grant_not_ended']);
+      expect(JSON.parse(events[0].event_data).reason).toMatch(/not configured/);
     });
   });
 });

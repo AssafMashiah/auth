@@ -250,6 +250,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
         'email_confirmation_requested', 'email_confirmed', 'email_confirmation_failed',
         'password_reset_requested', 'password_reset_completed',
         'email_changed', 'email_change_requested',
+        'apple_grant_ended', 'apple_grant_not_ended',
         'supabase_import_started', 'supabase_import_completed',
         'supabase_import_failed', 'supabase_import_batch_failed'
     )),
@@ -549,6 +550,50 @@ CREATE TABLE IF NOT EXISTS used_nonces (
 
 CREATE INDEX IF NOT EXISTS idx_used_nonces_used_at
     ON used_nonces(used_at);
+
+-- ============================================================
+-- APPLE GRANTS TABLE
+-- ============================================================
+-- The grant at Apple: the refresh token the service holds for an Apple subject, and whether the
+-- grant is still open or was ended. One row per Apple subject in a project.
+-- This mirrors migrations/0007_apple_grants.sql.
+
+CREATE TABLE IF NOT EXISTS apple_grants (
+    id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    provider_sub TEXT NOT NULL,
+    -- The Apple refresh token, encrypted. Never the raw value.
+    refresh_token TEXT,
+    client_id TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    -- The moment Apple confirmed the revocation. Null until then.
+    ended_at TEXT,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'ended', 'not_configured')),
+    -- Why the grant is not ended, in words a member may read. Null when it is ended.
+    detail TEXT,
+
+    -- One Apple subject holds one grant in one project.
+    UNIQUE(project_id, provider_sub)
+);
+
+CREATE INDEX IF NOT EXISTS idx_apple_grants_user
+    ON apple_grants(project_id, user_id);
+
+-- ============================================================
+-- USED AUTHORIZATION CODES TABLE
+-- ============================================================
+-- An Apple authorization code may be used once. Only its hash is kept.
+-- This mirrors migrations/0007_apple_grants.sql.
+
+CREATE TABLE IF NOT EXISTS used_authorization_codes (
+    code_hash TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    used_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_used_authorization_codes_used_at
+    ON used_authorization_codes(used_at);
 `;
 
 export async function initializeDatabase(env: Env): Promise<void> {
