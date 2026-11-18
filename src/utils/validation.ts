@@ -271,6 +271,13 @@ export const changeEmailSchema = z.object({
 });
 
 /** Remove a way in from the account. */
+/** Connect Google to the signed-in account: the code and the link state of the authorization. */
+export const linkGoogleSchema = z.object({
+  code: z.string().min(1).max(2000),
+  state: z.string().min(1).max(200),
+  redirect_uri: z.string().min(1).max(2000),
+});
+
 export const disconnectProviderSchema = z.object({
   provider: z.enum(['google', 'apple']),
 });

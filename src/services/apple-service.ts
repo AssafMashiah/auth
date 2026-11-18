@@ -1,4 +1,5 @@
-import type { Env } from '../types';
+import type { Env, Project, User } from '../types';
+import { accountService } from './account-service';
 import { projectService } from './project-service';
 import { userService } from './user-service';
 import { providerIdentityService } from './provider-identity-service';
@@ -134,14 +135,7 @@ export class AppleService {
   ): Promise<{ user: any; accessToken: string; refreshToken: string; accountCreated: boolean }> {
     const project = await projectService.getProject(env, projectId);
     if (!project) throw new NotFoundError('Project not found');
-    if (!project.enabled) throw new AuthenticationError('Project is disabled');
-
-    const audiences = appleAudiences(env, projectId);
-    if (!audiences.length) throw new BadRequestError('Sign in with Apple is not configured for this project');
-    const claims = await verifyAppleIdentityToken(data.identityToken, audiences, data.nonce, options);
-
-    // The nonce may be used once, so a token that is replayed is refused.
-    await signInNonceService.consume(env, projectId, 'apple', await hashNonce(data.nonce));
+    const claims = await this.verify(env, project, data, options);
 
     const table = project.userTableName;
     let accountCreated = false;
@@ -199,6 +193,63 @@ export class AppleService {
     const accessToken = await jwtService.generateAccessToken(project, user.id, user.email);
     const refreshToken = await authService.issueRefreshToken(env, projectId, user.id, options.deviceName);
     return { user, accessToken, refreshToken, accountCreated };
+  }
+
+  /**
+   * Connect an Apple ID to the account that is signed in.
+   *
+   * The token is verified exactly as for a sign-in. The Apple address may differ from the
+   * account's (a hidden relay address, say): the member is signed in and Apple proved the Apple ID.
+   * No session is made, no account is opened and the account's address stays as it is.
+   */
+  async link(
+    env: Env,
+    project: Project,
+    user: User,
+    data: {
+      identityToken: string;
+      nonce: string;
+      authorizationCode?: string;
+    },
+    options: { now?: number; fetchKeys?: () => Promise<{ keys: Jwk[] }> } = {},
+  ): Promise<{ alreadyConnected: boolean }> {
+    const claims = await this.verify(env, project, data, options);
+    // A code that was already used is refused before anything is connected.
+    if (data.authorizationCode && await appleGrantService.isAuthorizationCodeUsed(env, project.id, data.authorizationCode)) {
+      throw new AuthenticationError('This authorization code has already been used. Sign in again.');
+    }
+
+    const result = await accountService.connectProvider(env, project, user, 'apple', claims.sub, {
+      email: claims.email,
+      emailVerified: claims.emailVerified,
+    });
+
+    // The same grant as a sign-in keeps: the code may be used once.
+    if (data.authorizationCode) {
+      await appleGrantService.consumeAuthorizationCode(env, project.id, data.authorizationCode);
+      await this.keepGrant(env, project.id, user.id, claims.sub, data.authorizationCode);
+    }
+    return result;
+  }
+
+  /**
+   * Verify an identity token for the project and take its nonce, which may be used once.
+   */
+  private async verify(
+    env: Env,
+    project: Project,
+    data: { identityToken: string; nonce: string },
+    options: { now?: number; fetchKeys?: () => Promise<{ keys: Jwk[] }> },
+  ): Promise<AppleClaims> {
+    if (!project.enabled) throw new AuthenticationError('Project is disabled');
+
+    const audiences = appleAudiences(env, project.id);
+    if (!audiences.length) throw new BadRequestError('Sign in with Apple is not configured for this project');
+    const claims = await verifyAppleIdentityToken(data.identityToken, audiences, data.nonce, options);
+
+    // The nonce may be used once, so a token that is replayed is refused.
+    await signInNonceService.consume(env, project.id, 'apple', await hashNonce(data.nonce));
+    return claims;
   }
 
   /**

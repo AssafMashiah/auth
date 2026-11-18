@@ -165,6 +165,38 @@ describe('GoogleService.signIn', () => {
     expect(result.accountCreated).toBe(false);
   });
 
+  it('refuses to join an account whose address was never confirmed, as Apple does', async () => {
+    // Anyone may have registered an unconfirmed address, so a Google identity must not join it.
+    vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(active({ emailVerified: false, passwordHash: 'hash' }) as any);
+
+    await expect(new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims()) }, options()))
+      .rejects.toMatchObject({
+        statusCode: 401,
+        code: 'AUTH_ERROR',
+        message: 'This address is not confirmed yet. Sign in with your password, confirm your address, then connect Google from your account screen.',
+      });
+    expect(providerIdentityService.link).not.toHaveBeenCalled();
+    expect(userService.updateUser).not.toHaveBeenCalled();
+    expect(authService.issueRefreshToken).not.toHaveBeenCalled();
+  });
+
+  it('refuses to join an account that is not active', async () => {
+    vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(active({ status: 'suspended' }) as any);
+
+    await expect(new GoogleService().signIn(env, 'marginalia', { idToken: await sign(claims()) }, options()))
+      .rejects.toThrow(/not active/);
+    expect(providerIdentityService.link).not.toHaveBeenCalled();
+  });
+
+  it('refuses a token whose email_verified claim is missing', async () => {
+    const { email_verified: _omit, ...withoutClaim } = claims();
+    vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(active() as any);
+
+    await expect(new GoogleService().signIn(env, 'marginalia', { idToken: await sign(withoutClaim) }, options()))
+      .rejects.toThrow(/verified email/);
+    expect(providerIdentityService.link).not.toHaveBeenCalled();
+  });
+
   it('creates a verified account with the name Google shares', async () => {
     vi.spyOn(userService, 'getUserByEmail').mockResolvedValue(null);
     const create = vi.spyOn(userService, 'createUser').mockResolvedValue(active({ id: 'new' }) as any);

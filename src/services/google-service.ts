@@ -176,6 +176,15 @@ export class GoogleService {
       }
       const existing = await userService.getUserByEmail(env, table, claims.email);
       if (existing) {
+        // The address belongs to an account that never confirmed it, so anyone may have registered
+        // it. Nothing is linked, as for Apple; the member signs in with their password.
+        if (!existing.emailVerified) {
+          throw new AuthenticationError(
+            'This address is not confirmed yet. Sign in with your password, confirm your address, then connect Google from your account screen.'
+          );
+        }
+        // An account that is not active must not collect a new way in.
+        if (existing.status !== 'active') throw new AuthenticationError('Account is not active');
         // The Google identity joins the account, whatever else that account already has. The
         // password and the other way in stay as they are. A Google account that was deleted and
         // made again keeps the same address and gets a new id, so the old id is replaced.

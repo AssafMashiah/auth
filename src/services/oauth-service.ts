@@ -1,13 +1,14 @@
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and } from 'drizzle-orm';
 import { projectOAuthProviders } from '../db/schema';
-import type { Env, OAuthProvider, CreateOAuthProviderData } from '../types';
+import type { Env, OAuthProvider, CreateOAuthProviderData, Project, User } from '../types';
 import { projectService } from './project-service';
 import { userService } from './user-service';
 import { providerIdentityService } from './provider-identity-service';
 import { jwtService } from './jwt-service';
 import { authService } from './auth-service';
-import { NotFoundError, BadRequestError } from '../utils/errors';
+import { AppError, NotFoundError, BadRequestError } from '../utils/errors';
+import { accountService } from './account-service';
 import { encrypt, decrypt } from '../utils/crypto';
 import { createOAuthProviderSchema } from '../utils/validation';
 import { generateOAuthState, generatePkcePair, isAllowedRedirectUri } from '../utils/oauth-security';
@@ -166,19 +167,43 @@ export class OAuthService {
     return `${provider.authorizationUrl}?${params.toString()}`;
   }
 
-  async startAuthorization(env: Env, projectId: string, providerName: string, redirectUri: string, browserSession: string): Promise<{ authUrl: string; state: string }> {
+  /**
+   * Start an authorization and keep its state for ten minutes.
+   *
+   * A state is for a sign-in, unless `linkUserId` is given: then it is for connecting the provider
+   * to that account, and only that account may finish it.
+   */
+  async startAuthorization(env: Env, projectId: string, providerName: string, redirectUri: string, browserSession: string, linkUserId?: string): Promise<{ authUrl: string; state: string }> {
     const project = await projectService.getProject(env, projectId);
     if (!project || !isAllowedRedirectUri(redirectUri, project.redirectUrls)) throw new BadRequestError('Redirect URI is not allowed');
     const state = generateOAuthState();
     const { codeVerifier, codeChallenge } = await generatePkcePair();
     const browserSessionHash = await this.hashBrowserSession(browserSession);
-    await env.DB.prepare('INSERT INTO oauth_authorization_states (state, project_id, provider_name, redirect_uri, browser_session_hash, code_verifier, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(state, projectId, providerName, redirectUri, browserSessionHash, codeVerifier, new Date(Date.now() + 600_000).toISOString()).run();
+    await env.DB.prepare('INSERT INTO oauth_authorization_states (state, project_id, provider_name, redirect_uri, browser_session_hash, code_verifier, expires_at, intent, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(state, projectId, providerName, redirectUri, browserSessionHash, codeVerifier, new Date(Date.now() + 600_000).toISOString(),
+        linkUserId ? 'link' : 'sign_in', linkUserId ?? null).run();
     return { authUrl: await this.getAuthUrl(env, projectId, providerName, redirectUri, state, codeChallenge), state };
   }
 
+  /**
+   * Take a link state: one issued to this account, for this provider and redirect, unused and in
+   * time. A sign-in state is never accepted here.
+   *
+   * @returns The PKCE verifier of the state
+   */
+  async consumeLinkAuthorization(env: Env, projectId: string, providerName: string, redirectUri: string, state: string, userId: string): Promise<string> {
+    const invalid = () => new AppError(400, 'This connection request is not valid or has expired. Start again.', 'INVALID_STATE');
+    const record = await env.DB.prepare("SELECT code_verifier, expires_at FROM oauth_authorization_states WHERE state = ? AND project_id = ? AND provider_name = ? AND redirect_uri = ? AND intent = 'link' AND user_id = ? AND used_at IS NULL")
+      .bind(state, projectId, providerName, redirectUri, userId).first<{ code_verifier: string; expires_at: string }>();
+    if (!record || new Date(record.expires_at).getTime() < Date.now()) throw invalid();
+    const consumed = await env.DB.prepare('UPDATE oauth_authorization_states SET used_at = CURRENT_TIMESTAMP WHERE state = ? AND used_at IS NULL').bind(state).run();
+    if ((consumed.meta?.changes || 0) !== 1) throw invalid();
+    return record.code_verifier;
+  }
+
   async consumeAuthorization(env: Env, projectId: string, providerName: string, redirectUri: string, state: string, browserSession: string): Promise<string> {
-    const record = await env.DB.prepare('SELECT code_verifier, browser_session_hash, expires_at FROM oauth_authorization_states WHERE state = ? AND project_id = ? AND provider_name = ? AND redirect_uri = ? AND used_at IS NULL')
+    // Only a sign-in state signs in; a link state belongs to the account that started it.
+    const record = await env.DB.prepare("SELECT code_verifier, browser_session_hash, expires_at FROM oauth_authorization_states WHERE state = ? AND project_id = ? AND provider_name = ? AND redirect_uri = ? AND intent = 'sign_in' AND used_at IS NULL")
       .bind(state, projectId, providerName, redirectUri).first<{ code_verifier: string; browser_session_hash: string; expires_at: string }>();
     if (!record || new Date(record.expires_at).getTime() < Date.now() || record.browser_session_hash !== await this.hashBrowserSession(browserSession)) {
       throw new BadRequestError('Invalid or expired OAuth state');
@@ -206,70 +231,12 @@ export class OAuthService {
     codeVerifier: string,
     deviceName?: string
   ): Promise<{ user: any; accessToken: string; refreshToken: string; accountCreated: boolean }> {
-    const provider = await this.getProvider(env, projectId, providerName);
     const project = await projectService.getProject(env, projectId);
     if (!project) {
       throw new NotFoundError('Project not found');
     }
-    if (!isAllowedRedirectUri(redirectUri, project.redirectUrls)) {
-      throw new BadRequestError('Redirect URI is not allowed');
-    }
-
-    // Decrypt client secret if encrypted
-    let clientSecret = provider.clientSecret;
-    if (env.ENCRYPTION_KEY && clientSecret) {
-      try {
-        clientSecret = await decrypt(clientSecret, env.ENCRYPTION_KEY);
-      } catch {
-        // If decryption fails, assume it wasn't encrypted
-      }
-    }
-
-    // Exchange code for token
-    const tokenResponse = await fetch(provider.tokenUrl!, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        code,
-        client_id: provider.clientId,
-        client_secret: clientSecret,
-        redirect_uri: redirectUri,
-        grant_type: 'authorization_code',
-        code_verifier: codeVerifier,
-      }),
-    });
-
-    if (!tokenResponse.ok) {
-      // The provider's OAuth error code (for example invalid_client for a wrong secret, invalid_grant for an expired
-      // or reused code) is the only way to tell configuration from user problems. It carries no secret or token.
-      const body = await tokenResponse.json().catch(() => ({})) as { error?: unknown };
-      const reason = typeof body.error === 'string' && /^[a-z_]{1,40}$/.test(body.error) ? body.error : `http_${tokenResponse.status}`;
-      console.error(JSON.stringify({ event: 'oauth_code_exchange_failed', projectId, provider: providerName, reason }));
-      throw new BadRequestError(`Failed to exchange authorization code (${reason})`);
-    }
-
-    const tokenData = await tokenResponse.json() as any;
-    const accessToken = tokenData.access_token;
-
-    // Get user info from provider
-    const userInfoResponse = await fetch(provider.userInfoUrl!, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-
-    if (!userInfoResponse.ok) {
-      throw new BadRequestError('Failed to fetch user info');
-    }
-
-    const userInfo = await userInfoResponse.json() as any;
-
-    // Extract email and other info based on provider
-    const email = this.extractEmail(userInfo, providerName);
-    const displayName = this.extractDisplayName(userInfo, providerName);
-    const providerId = this.extractProviderId(userInfo, providerName);
-
-    if (!email) {
-      throw new BadRequestError('Could not extract email from OAuth provider');
-    }
+    const { userInfo, email, displayName, providerId, emailVerified } =
+      await this.exchangeCode(env, project, providerName, code, redirectUri, codeVerifier);
 
     // Check if user exists with this OAuth identity
     let user = await providerIdentityService.findUserByProvider(
@@ -279,10 +246,6 @@ export class OAuthService {
       providerName,
       providerId,
     );
-
-    // Google reports `verified_email` (v2 userinfo) or `email_verified` (OpenID). Only a provider-verified email may
-    // reach an existing account, the same rule as Sign in with Apple.
-    const emailVerified = userInfo.verified_email === true || userInfo.email_verified === true;
 
     // True when this sign-in opened a new account; the app says so.
     let accountCreated = false;
@@ -334,6 +297,108 @@ export class OAuthService {
     const refreshToken = await authService.issueRefreshToken(env, projectId, user.id, deviceName);
 
     return { user, accessToken: jwtAccessToken, refreshToken, accountCreated };
+  }
+
+  /**
+   * Exchange an authorization code at the provider and read who the person is.
+   */
+  private async exchangeCode(
+    env: Env,
+    project: Project,
+    providerName: string,
+    code: string,
+    redirectUri: string,
+    codeVerifier: string,
+  ): Promise<{ userInfo: any; email: string; displayName: string; providerId: string; emailVerified: boolean }> {
+    const provider = await this.getProvider(env, project.id, providerName);
+    if (!isAllowedRedirectUri(redirectUri, project.redirectUrls)) {
+      throw new BadRequestError('Redirect URI is not allowed');
+    }
+
+    // Decrypt client secret if encrypted
+    let clientSecret = provider.clientSecret;
+    if (env.ENCRYPTION_KEY && clientSecret) {
+      try {
+        clientSecret = await decrypt(clientSecret, env.ENCRYPTION_KEY);
+      } catch {
+        // If decryption fails, assume it wasn't encrypted
+      }
+    }
+
+    // Exchange code for token
+    const tokenResponse = await fetch(provider.tokenUrl!, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: provider.clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+        code_verifier: codeVerifier,
+      }),
+    });
+
+    if (!tokenResponse.ok) {
+      // The provider's OAuth error code (for example invalid_client for a wrong secret, invalid_grant for an expired
+      // or reused code) is the only way to tell configuration from user problems. It carries no secret or token.
+      const body = await tokenResponse.json().catch(() => ({})) as { error?: unknown };
+      const reason = typeof body.error === 'string' && /^[a-z_]{1,40}$/.test(body.error) ? body.error : `http_${tokenResponse.status}`;
+      console.error(JSON.stringify({ event: 'oauth_code_exchange_failed', projectId: project.id, provider: providerName, reason }));
+      throw new BadRequestError(`Failed to exchange authorization code (${reason})`);
+    }
+
+    const tokenData = await tokenResponse.json() as any;
+    const accessToken = tokenData.access_token;
+
+    // Get user info from provider
+    const userInfoResponse = await fetch(provider.userInfoUrl!, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    if (!userInfoResponse.ok) {
+      throw new BadRequestError('Failed to fetch user info');
+    }
+
+    const userInfo = await userInfoResponse.json() as any;
+
+    // Extract email and other info based on provider
+    const email = this.extractEmail(userInfo, providerName);
+    const displayName = this.extractDisplayName(userInfo, providerName);
+    const providerId = this.extractProviderId(userInfo, providerName);
+
+    if (!email) {
+      throw new BadRequestError('Could not extract email from OAuth provider');
+    }
+
+    // Google reports `verified_email` (v2 userinfo) or `email_verified` (OpenID). Only a provider-verified email may
+    // reach an existing account, the same rule as Sign in with Apple.
+    const emailVerified = userInfo.verified_email === true || userInfo.email_verified === true;
+
+    return { userInfo, email, displayName, providerId, emailVerified };
+  }
+
+  /**
+   * Connect the provider identity behind an authorization code to the account that is signed in.
+   * The state was already taken for this account. No session is made and no account is opened.
+   */
+  async linkProvider(
+    env: Env,
+    project: Project,
+    user: User,
+    providerName: 'google',
+    code: string,
+    redirectUri: string,
+    codeVerifier: string,
+  ): Promise<{ alreadyConnected: boolean }> {
+    const { userInfo, email, providerId, emailVerified } =
+      await this.exchangeCode(env, project, providerName, code, redirectUri, codeVerifier);
+    if (!providerId) throw new BadRequestError('The provider did not say who signed in');
+    return accountService.connectProvider(env, project, user, providerName, providerId, {
+      email: email ? email.toLowerCase() : null,
+      emailVerified,
+      rawUserData: JSON.stringify(userInfo),
+    });
   }
 
   private async hashBrowserSession(session: string): Promise<string> {

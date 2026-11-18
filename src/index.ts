@@ -50,6 +50,7 @@ import {
   setPasswordSchema,
   changeEmailSchema,
   disconnectProviderSchema,
+  linkGoogleSchema,
   deleteAccountSchema
 } from './utils/validation';
 import { getIpAddress, getUserAgent } from './utils/helpers';
@@ -1210,6 +1211,37 @@ app.get('/api/auth/:projectId/account/email/confirm', async (c) => {
   });
 });
 
+// Connect an Apple ID to the account that is signed in. Its address may differ from the account's.
+// Nothing is merged and nothing moves: an Apple ID that signs in to another account is refused.
+app.post('/api/auth/:projectId/account/link/apple', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const body = await parseJsonBody(c);
+  const data = validate(appleSignInSchema, body);
+
+  await appleService.link(c.env, project, user, data);
+  const summary = await accountService.summary(c.env, project, user, data.deviceName);
+
+  return c.json({ success: true, data: summary });
+});
+
+// Connect a Google account to the account that is signed in, with the code of an authorization
+// that was started with intent=link by this same account.
+app.post('/api/auth/:projectId/account/link/google', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const body = await parseJsonBody(c);
+  const data = validate(linkGoogleSchema, body);
+
+  const codeVerifier = await oauthService.consumeLinkAuthorization(
+    c.env, project.id, 'google', data.redirect_uri, data.state, user.id
+  );
+  await oauthService.linkProvider(c.env, project, user, 'google', data.code, data.redirect_uri, codeVerifier);
+  const summary = await accountService.summary(c.env, project, user);
+
+  return c.json({ success: true, data: summary });
+});
+
 // Remove a way in from the account.
 app.post('/api/auth/:projectId/account/provider/disconnect', authMiddleware, async (c) => {
   const project = c.get('project');
@@ -1515,12 +1547,21 @@ app.get('/api/auth/:projectId/oauth/:provider', async (c) => {
   const projectId = c.req.param('projectId');
   const provider = c.req.param('provider');
   const redirectUri = c.req.query('redirect_uri') || '';
+  const intent = c.req.query('intent');
+  if (intent !== undefined && intent !== 'sign_in' && intent !== 'link') throw new BadRequestError('Unknown intent');
+  // A link state is bound to the account that is signed in, so it needs the access token.
+  let linkUserId: string | undefined;
+  if (intent === 'link') {
+    if (provider !== 'google') throw new BadRequestError('Only Google can be connected this way');
+    await authMiddleware(c, async () => {});
+    linkUserId = c.get('user').id;
+  }
   let browserSession = cookieValue(c.req.raw, 'oauth_session');
   if (!browserSession) {
     browserSession = crypto.randomUUID();
     c.header('Set-Cookie', `oauth_session=${encodeURIComponent(browserSession)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`);
   }
-  const result = await oauthService.startAuthorization(c.env, projectId, provider, redirectUri, browserSession);
+  const result = await oauthService.startAuthorization(c.env, projectId, provider, redirectUri, browserSession, linkUserId);
   return c.json({ success: true, data: result });
 });
 

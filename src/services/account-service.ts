@@ -4,13 +4,13 @@ import { nanoid } from 'nanoid';
 import { oneTimeTokens } from '../db/schema';
 import type { Env, Project, User } from '../types';
 import { hashPassword, hashToken, verifyPassword } from '../utils/crypto';
-import { AuthenticationError, BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
+import { AppError, AuthenticationError, BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
 import { auditService } from './audit-service';
 import { authService } from './auth-service';
 import { emailConfirmationService } from './email-confirmation-service';
 import { emailService } from './email-service';
 import { projectService } from './project-service';
-import { providerIdentityService } from './provider-identity-service';
+import { providerIdentityService, type ProviderIdentityDetails } from './provider-identity-service';
 import { appleGrantService, type AppleGrant } from './apple-grant-service';
 import { userService } from './user-service';
 
@@ -65,6 +65,11 @@ export interface DeleteAccountInput {
 const EMAIL_CHANGE_TOKEN_TYPE = 'email_change' as const;
 const EMAIL_CHANGE_TTL_SECONDS = 86400; // 24 hours
 const PROVIDERS: WayInType[] = ['google', 'apple'];
+/** How a member names the identity of each provider. */
+const PROVIDER_LABELS: Record<'google' | 'apple', { identity: string }> = {
+  google: { identity: 'Google account' },
+  apple: { identity: 'Apple ID' },
+};
 
 /**
  * Account Service - the member's own account surface.
@@ -291,6 +296,58 @@ export class AccountService {
     });
 
     return { email: record.email, previousEmail };
+  }
+
+  /**
+   * Connect a provider identity the member has just proved to the account that is signed in.
+   *
+   * The provider's address does not have to match the account's: the member is signed in, and the
+   * provider proved the identity. Two existing accounts are never merged and nothing moves between
+   * accounts, so an identity that already signs in to another account is refused, and so is a second
+   * identity of the same provider. The account's own address stays as it is.
+   *
+   * @returns True when the identity was already connected to this account
+   */
+  async connectProvider(
+    env: Env,
+    project: Project,
+    user: User,
+    provider: 'google' | 'apple',
+    providerUserId: string,
+    details: ProviderIdentityDetails,
+  ): Promise<{ alreadyConnected: boolean }> {
+    const label = PROVIDER_LABELS[provider];
+    const existing = await providerIdentityService.findByProvider(env, project.id, provider, providerUserId);
+    if (existing && existing.userId !== user.id) {
+      throw new AppError(
+        409,
+        `This ${label.identity} already signs in to another account. Sign in with it and delete that account first, or use a different ${label.identity}.`,
+        'IDENTITY_IN_USE',
+      );
+    }
+    if (!existing) {
+      const forAccount = await providerIdentityService.findForUser(env, project.id, user.id, provider);
+      if (forAccount) {
+        throw new AppError(
+          409,
+          `This account is already connected to a different ${label.identity}. Disconnect it first, then connect this one.`,
+          'PROVIDER_ALREADY_CONNECTED',
+        );
+      }
+    }
+
+    // Connecting it again only refreshes what the provider told us.
+    await providerIdentityService.link(env, project.id, user.id, provider, providerUserId, details);
+    if (existing) return { alreadyConnected: true };
+
+    await auditService.logEvent(env, {
+      projectId: project.id,
+      eventType: 'oauth_linked',
+      eventStatus: 'success',
+      userId: user.id,
+      eventData: { provider, via: 'account' },
+    });
+    return { alreadyConnected: false };
   }
 
   /**
