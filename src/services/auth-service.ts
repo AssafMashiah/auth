@@ -15,6 +15,43 @@ import { eq, and } from 'drizzle-orm';
 /**
  * Auth Service - Main authentication logic
  */
+
+/**
+ * How long a refresh token that was just replaced still works.
+ *
+ * The service replaces a refresh token as it answers. When the answer never reaches the client — a lost
+ * connection, a phone that goes out of reach, an app that is closed while the request is in flight — the
+ * client still holds the token that was just replaced. Its next refresh is refused, and a refusal looks
+ * the same as a session that was really ended, so the member is signed out over a lost answer.
+ *
+ * Inside this window the replaced token still works, so the sign-in survives a lost answer. The window is
+ * short on purpose: a token that was stolen is worth a little longer, and no longer. A sign-out and an
+ * ended session are never undone this way.
+ */
+export const REFRESH_ROTATION_GRACE_SECONDS = 120;
+
+/**
+ * Whether a refresh token that was replaced is still inside the grace window.
+ *
+ * Only a token that was replaced by a refresh can come back this way. A sign-out ('user_logout'), a
+ * session the member ended ('ended_by_member') and a revocation of every token ('all_tokens_revoked') are
+ * final.
+ *
+ * @param token - The refresh token row
+ * @param now - The time to measure against
+ * @returns True when the token may still be used
+ */
+export function isInsideRotationGrace(
+  token: { revokedReason: string | null; revokedAt: string | null },
+  now: Date = new Date()
+): boolean {
+  if (token.revokedReason !== 'rotated' || !token.revokedAt) return false;
+  const replacedAt = new Date(token.revokedAt).getTime();
+  if (Number.isNaN(replacedAt)) return false;
+  const age = now.getTime() - replacedAt;
+  return age >= 0 && age <= REFRESH_ROTATION_GRACE_SECONDS * 1000;
+}
+
 export class AuthService {
   /**
    * Register a new user
@@ -247,20 +284,28 @@ export class AuthService {
     // Hash the refresh token to find it
     const tokenHash = await hashToken(refreshTokenValue);
 
-    // Find refresh token
+    // Find the refresh token, whether it is still in use or was replaced.
     const tokenRecord = await db
       .select()
       .from(refreshTokens)
       .where(
         and(
           eq(refreshTokens.projectId, projectId),
-          eq(refreshTokens.tokenHash, tokenHash),
-          eq(refreshTokens.revoked, false)
+          eq(refreshTokens.tokenHash, tokenHash)
         )
       )
       .get();
 
     if (!tokenRecord) {
+      throw new AuthenticationError('Invalid refresh token');
+    }
+
+    // A token that was replaced a moment ago may still be in the client's hands: the answer to the
+    // refresh that replaced it can be lost on the way. Inside the grace window the token still works,
+    // so a lost answer does not lose the sign-in. A sign-out and an ended session are never undone
+    // this way.
+    const alreadyReplaced = tokenRecord.revoked;
+    if (alreadyReplaced && !isInsideRotationGrace(tokenRecord)) {
       throw new AuthenticationError('Invalid refresh token');
     }
 
@@ -304,8 +349,12 @@ export class AuthService {
       }
     );
 
-    // Optionally revoke old refresh token (rotation strategy)
-    await this.revokeRefreshToken(env, tokenRecord.id, 'rotated');
+    // Optionally revoke old refresh token (rotation strategy).
+    // A token that was replaced already stays replaced: replacing it again would push the grace window
+    // forward, and the window must not grow while a client keeps losing answers.
+    if (!alreadyReplaced) {
+      await this.revokeRefreshToken(env, tokenRecord.id, 'rotated');
+    }
 
     return { accessToken, refreshToken: newRefreshToken };
   }
