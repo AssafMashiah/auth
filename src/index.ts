@@ -662,9 +662,6 @@ app.post('/api/admin/projects/:projectId/users/:userId/resend-verification', adm
   const userAgent = getUserAgent(c.req.raw);
 
   try {
-    // Check rate limiting for email resend
-    await rateLimitService.checkRateLimit(c.env, projectId, 'register', ipAddress, userId);
-
     // Get project
     const project = await projectService.getProject(c.env, projectId);
     if (!project) {
@@ -676,6 +673,10 @@ app.post('/api/admin/projects/:projectId/users/:userId/resend-verification', adm
     if (!user) {
       return c.json({ success: false, error: 'User not found' }, 404 as any);
     }
+
+    // Check rate limiting for email resend. The rule is about one address, so the address of the
+    // member is what is held to it.
+    await rateLimitService.checkRateLimit(c.env, projectId, 'register', ipAddress, user.email);
 
     // Check if email is already verified
     if (user.emailVerified) {
