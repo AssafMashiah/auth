@@ -346,6 +346,9 @@ export class AuthService {
       {
         ipAddress: tokenRecord.ipAddress || undefined,
         userAgent: tokenRecord.userAgent || undefined,
+        // The device keeps its name when the token is replaced, so the account can still say which
+        // device this is.
+        deviceName: tokenRecord.deviceName || undefined,
       }
     );
 

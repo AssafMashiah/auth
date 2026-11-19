@@ -214,6 +214,17 @@ describe('A refresh token that was just replaced', () => {
     expect(second.refreshToken).not.toBe(first.refreshToken);
   });
 
+  it('keeps the name of the device, so the account can still say which device this is', async () => {
+    insertToken();
+
+    const result = await authService.refreshToken(env, 'calisthenics_care', TOKEN);
+
+    const replaced = sqlite.prepare(
+      `SELECT device_name FROM refresh_tokens WHERE token_hash = ?`
+    ).get(await hashToken(result.refreshToken)) as { device_name: string | null };
+    expect(replaced.device_name).toBe('Member iPhone');
+  });
+
   it('does not answer a token that was never issued', async () => {
     await expect(authService.refreshToken(env, 'calisthenics_care', 'a-token-nobody-has'))
       .rejects.toThrow('Invalid refresh token');
