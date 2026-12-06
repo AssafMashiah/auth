@@ -50,6 +50,9 @@ export interface AccountEventEmailResult {
  * that fails is tried again at once, and every try is written down, so a failure is never silent. A notice that
  * fails does not fail the account action that caused it: the account flow carries on either way.
  *
+ * A notice that is refused is written down as well, so a member who was not told leaves a trace. So is a guard
+ * that breaks before the notice goes out.
+ *
  * The record keeps the template, the try and the outcome. It never keeps the address, a token or a password.
  */
 export class AccountEventEmailService {
@@ -67,7 +70,11 @@ export class AccountEventEmailService {
     let attempts = 0;
     try {
       const refusal = await this.refusal(env, input);
-      if (refusal) return { sent: false, attempts: 0, error: refusal };
+      if (refusal) {
+        // The member was not told. That is written down, so it is not quiet.
+        await this.record(env, input, 'warning', { template: input.template, reason: refusal });
+        return { sent: false, attempts: 0, error: refusal };
+      }
 
       const data = input.data ?? {};
       let lastError: string | undefined;
@@ -84,17 +91,21 @@ export class AccountEventEmailService {
           );
         } catch (error) {
           lastError = this.say(error);
-          await this.record(env, input, attempt, 'failure', lastError);
+          await this.record(env, input, 'failure', {
+            template: input.template, attempt, error: lastError,
+          });
           continue;
         }
-        await this.record(env, input, attempt, 'success');
+        await this.record(env, input, 'success', { template: input.template, attempt });
         return { sent: true, attempts: attempt };
       }
 
       return { sent: false, attempts, error: lastError };
     } catch (error) {
-      // Nothing that happens here may reach the account flow.
-      return { sent: false, attempts, error: this.say(error) };
+      // The guard itself broke: the notice was not sent, and the record says so. The account flow carries on.
+      const reason = this.say(error);
+      await this.record(env, input, 'failure', { template: input.template, reason });
+      return { sent: false, attempts, error: reason };
     }
   }
 
@@ -127,14 +138,14 @@ export class AccountEventEmailService {
   }
 
   /**
-   * Write one attempt down. The record holds the template, the try and the outcome, never the address.
+   * Write one line down: a try, a refusal or a broken guard. The record holds the template and what happened,
+   * never the address.
    */
   private async record(
     env: Env,
     input: AccountEventEmailInput,
-    attempt: number,
-    eventStatus: 'success' | 'failure',
-    error?: string
+    eventStatus: 'success' | 'failure' | 'warning',
+    eventData: Record<string, any>
   ): Promise<void> {
     try {
       await auditService.logEvent(env, {
@@ -142,9 +153,7 @@ export class AccountEventEmailService {
         eventType: 'account_event_email',
         eventStatus,
         userId: input.userId,
-        eventData: error
-          ? { template: input.template, attempt, error }
-          : { template: input.template, attempt },
+        eventData,
       });
     } catch (auditError) {
       // The record is wanted, but the account flow matters more.

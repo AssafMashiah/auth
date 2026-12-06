@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../../src/index';
 import { jwtService } from '../../src/services/jwt-service';
 import { emailService } from '../../src/services/email-service';
+import { accountEventEmailService } from '../../src/services/account-event-email-service';
 import { hashPassword, hashToken } from '../../src/utils/crypto';
 import type { Env, Project } from '../../src/types';
 
@@ -115,6 +116,15 @@ describe('The account event notices', () => {
        (project_id, user_id, email, token_hash, token_type, payload, expires_at, used_at, created_at, attempts)
        VALUES ('calisthenics_care', 'user-1', ?, ?, ?, ?, ?, NULL, ?, 0)`
     ).run(email, await hashToken(token), tokenType, payload ? JSON.stringify(payload) : null, now + 3600, now);
+  };
+
+  /** A session of the member, on a device, still signed in. */
+  const insertSession = async (id: string, token: string) => {
+    sqlite.prepare(
+      `INSERT INTO refresh_tokens
+       (id, project_id, user_id, token_hash, device_name, user_agent, ip_address, expires_at, revoked, created_at, last_used_at)
+       VALUES (?, 'calisthenics_care', 'user-1', ?, 'Member iPhone', 'fixture-agent', '127.0.0.1', ?, 0, '2026-01-01 00:00:00', '2026-01-02 00:00:00')`
+    ).run(id, await hashToken(token), new Date(Date.now() + 86400000).toISOString());
   };
 
   /** The notices that went out, in order. */
@@ -238,7 +248,7 @@ describe('The account event notices', () => {
     expect(rows.map(row => JSON.parse(row.event_data).attempt)).toEqual([1, 2, 3]);
   });
 
-  it('says nothing to an account whose address is not confirmed', async () => {
+  it('says nothing to an account whose address is not confirmed, and writes the refusal down', async () => {
     insertUser({ email_verified: 0 });
 
     const response = await request('POST', '/api/auth/calisthenics_care/account/password', {
@@ -247,6 +257,73 @@ describe('The account event notices', () => {
 
     expect(response.status).toBe(200);
     expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
-    expect(auditRows()).toHaveLength(0);
+
+    // The member was not told, and the record says that.
+    const rows = auditRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].event_status).toBe('warning');
+    expect(JSON.parse(rows[0].event_data)).toEqual({
+      template: 'password_changed', reason: expect.stringContaining('confirmed'),
+    });
+  });
+
+  it('writes down the refusal of an account that is gone', async () => {
+    insertUser();
+
+    // The account goes.
+    const deleted = await request('DELETE', '/api/auth/calisthenics_care/account', {});
+    expect(deleted.status).toBe(200);
+
+    // A notice for that account has nobody to go to now.
+    const sentBefore = (emailService.sendProjectTemplate as any).mock.calls.length;
+    const result = await accountEventEmailService.sendAccountEventEmail(env, {
+      projectId: 'calisthenics_care',
+      userId: 'user-1',
+      to: 'member@example.com',
+      template: 'sessions_ended',
+    });
+
+    expect(result.sent).toBe(false);
+    expect(result.error).toContain('account');
+    // Nothing went out for the gone account.
+    expect((emailService.sendProjectTemplate as any).mock.calls.length).toBe(sentBefore);
+
+    const rows = auditRows().filter(row => row.event_status === 'warning');
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0].event_data)).toEqual({
+      template: 'sessions_ended', reason: expect.stringContaining('account'),
+    });
+  });
+
+  it('tells the account that every session ended when the password change ends them all', async () => {
+    insertUser();
+    await insertSession('session-1', 'the-other-token');
+
+    const response = await request('POST', '/api/auth/calisthenics_care/account/password', {
+      newPassword: 'StrongPass1',
+    });
+
+    expect(response.status).toBe(200);
+    expect(notices()).toEqual([
+      { to: 'member@example.com', template: 'password_changed' },
+      { to: 'member@example.com', template: 'sessions_ended' },
+    ]);
+    const row = sqlite.prepare(`SELECT revoked FROM refresh_tokens WHERE id = 'session-1'`).get() as any;
+    expect(row.revoked).toBe(1);
+  });
+
+  it('tells the account only about the password when its own session is kept', async () => {
+    insertUser();
+    await insertSession('session-1', 'the-keep-token');
+
+    const response = await request('POST', '/api/auth/calisthenics_care/account/password', {
+      newPassword: 'StrongPass1',
+      keepSessionToken: 'the-keep-token',
+    });
+
+    expect(response.status).toBe(200);
+    expect(notices()).toEqual([{ to: 'member@example.com', template: 'password_changed' }]);
+    const row = sqlite.prepare(`SELECT revoked FROM refresh_tokens WHERE id = 'session-1'`).get() as any;
+    expect(row.revoked).toBe(0);
   });
 });

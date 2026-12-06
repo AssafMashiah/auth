@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountEventEmailService } from '../../src/services/account-event-email-service';
 import { emailService } from '../../src/services/email-service';
+import { projectService } from '../../src/services/project-service';
 import type { Env } from '../../src/types';
 
 /**
@@ -127,7 +128,15 @@ describe('AccountEventEmailService', () => {
     expect(result.attempts).toBe(0);
     expect(result.error).toContain('template');
     expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
-    expect(auditRows()).toHaveLength(0);
+
+    // The refusal is written down: a member who was not told leaves a trace.
+    const rows = auditRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].event_status).toBe('warning');
+    expect(rows[0].user_id).toBe('user-1');
+    expect(JSON.parse(rows[0].event_data)).toEqual({
+      template: 'welcome', reason: expect.stringContaining('template'),
+    });
   });
 
   it('refuses an address that is empty', async () => {
@@ -144,6 +153,13 @@ describe('AccountEventEmailService', () => {
     expect(result.attempts).toBe(0);
     expect(result.error).toContain('address');
     expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
+
+    const rows = auditRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].event_status).toBe('warning');
+    expect(JSON.parse(rows[0].event_data)).toEqual({
+      template: 'sessions_ended', reason: expect.stringContaining('address'),
+    });
   });
 
   it('refuses data that carries a password, a token or a member history', async () => {
@@ -164,7 +180,19 @@ describe('AccountEventEmailService', () => {
     }
 
     expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
-    expect(auditRows()).toHaveLength(0);
+
+    // One row for each refusal.
+    const rows = auditRows();
+    expect(rows).toHaveLength(3);
+    expect(rows.every(row => row.event_status === 'warning')).toBe(true);
+    expect(rows.map(row => JSON.parse(row.event_data).template)).toEqual([
+      'account_deleted', 'account_deleted', 'account_deleted',
+    ]);
+    expect(rows.map(row => JSON.parse(row.event_data).reason)).toEqual([
+      expect.stringContaining('password'),
+      expect.stringContaining('reset_token'),
+      expect.stringContaining('member_history'),
+    ]);
   });
 
   it('refuses an account that is gone', async () => {
@@ -181,6 +209,13 @@ describe('AccountEventEmailService', () => {
     expect(result.attempts).toBe(0);
     expect(result.error).toContain('account');
     expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
+
+    const rows = auditRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].event_status).toBe('warning');
+    expect(JSON.parse(rows[0].event_data)).toEqual({
+      template: 'address_changed', reason: expect.stringContaining('account'),
+    });
   });
 
   it('refuses an account whose address is not confirmed', async () => {
@@ -197,6 +232,38 @@ describe('AccountEventEmailService', () => {
     expect(result.attempts).toBe(0);
     expect(result.error).toContain('confirmed');
     expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
+
+    const rows = auditRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].event_status).toBe('warning');
+    expect(JSON.parse(rows[0].event_data)).toEqual({
+      template: 'address_changed', reason: expect.stringContaining('confirmed'),
+    });
+  });
+
+  it('writes down a guard that breaks, so the notice is not lost', async () => {
+    insertUser();
+    vi.spyOn(projectService, 'getProject').mockRejectedValue(new Error('the database is down'));
+
+    const result = await accountEventEmailService.sendAccountEventEmail(env, {
+      projectId: PROJECT_ID,
+      userId: 'user-1',
+      to: 'member@example.com',
+      template: 'sessions_ended',
+    });
+
+    // The guard itself broke: nothing was sent, and the record says so.
+    expect(result.sent).toBe(false);
+    expect(result.attempts).toBe(0);
+    expect(result.error).toContain('the database is down');
+    expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
+
+    const rows = auditRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].event_status).toBe('failure');
+    expect(JSON.parse(rows[0].event_data)).toEqual({
+      template: 'sessions_ended', reason: expect.stringContaining('the database is down'),
+    });
   });
 
   it('tries three times when the mail fails, writes every attempt down and does not throw', async () => {

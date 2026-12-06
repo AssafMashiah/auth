@@ -506,14 +506,14 @@ export class AuthService {
    * End every session of a member except the one the request came from. The session that stays is named by its
    * token; without one, every session ends.
    *
-   * @returns How many sessions ended
+   * @returns How many sessions ended, how many were signed in before and how many are signed in after
    */
   async endOtherSessions(
     env: Env,
     projectId: string,
     userId: string,
     keepToken?: string
-  ): Promise<number> {
+  ): Promise<{ ended: number; signedInBefore: number; signedInAfter: number }> {
     const db = drizzle(env.DB);
     const keepHash = keepToken ? await hashToken(keepToken) : null;
 
@@ -529,13 +529,27 @@ export class AuthService {
       )
       .all();
 
+    const now = Date.now();
+    const isSignedIn = (session: SessionSummary) => new Date(session.expiresAt).getTime() > now;
+
     let ended = 0;
+    let signedInBefore = 0;
+    let signedInAfter = 0;
+
     for (const session of records as unknown as SessionSummary[]) {
-      if (keepHash && session.tokenHash === keepHash) continue;
+      const signedIn = isSignedIn(session);
+      if (signedIn) signedInBefore += 1;
+
+      if (keepHash && session.tokenHash === keepHash) {
+        // The session that stays is only a session that is still signed in.
+        if (signedIn) signedInAfter += 1;
+        continue;
+      }
       await this.revokeRefreshToken(env, session.id, 'ended_by_member');
       ended += 1;
     }
-    return ended;
+
+    return { ended, signedInBefore, signedInAfter };
   }
 }
 

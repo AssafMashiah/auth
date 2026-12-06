@@ -235,9 +235,11 @@ describe('AccountService', () => {
         `UPDATE refresh_tokens SET token_hash = ? WHERE id = 'session-1'`
       ).run(await hashToken(keepToken));
 
-      const ended = await authService.endOtherSessions(env, project.id, user.id, keepToken);
+      const ending = await authService.endOtherSessions(env, project.id, user.id, keepToken);
 
-      expect(ended).toBe(1);
+      expect(ending.ended).toBe(1);
+      expect(ending.signedInBefore).toBe(2);
+      expect(ending.signedInAfter).toBe(1);
       const rows = sqlite.prepare(`SELECT id, revoked FROM refresh_tokens ORDER BY id`).all() as any[];
       expect(rows.find(row => row.id === 'session-1').revoked).toBe(0);
       expect(rows.find(row => row.id === 'session-2').revoked).toBe(1);

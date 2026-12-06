@@ -152,7 +152,7 @@ export class AccountService {
       passwordHash,
     });
 
-    const sessionsEnded = await authService.endOtherSessions(
+    const { ended, signedInBefore, signedInAfter } = await authService.endOtherSessions(
       env,
       project.id,
       user.id,
@@ -166,7 +166,7 @@ export class AccountService {
       userId: user.id,
       ipAddress: context.ipAddress,
       userAgent: context.userAgent,
-      eventData: { firstPassword: !user.passwordHash, sessionsEnded },
+      eventData: { firstPassword: !user.passwordHash, sessionsEnded: ended },
     });
 
     // The account is told that its password changed. A notice that fails does not fail the change.
@@ -176,6 +176,16 @@ export class AccountService {
       to: updated.email,
       template: 'password_changed',
     });
+
+    // When every signed-in session went, the one the request came from among them, the account is told that too.
+    if (signedInBefore > 0 && signedInAfter === 0) {
+      await accountEventEmailService.sendAccountEventEmail(env, {
+        projectId: project.id,
+        userId: user.id,
+        to: updated.email,
+        template: 'sessions_ended',
+      });
+    }
 
     return { user: updated };
   }
