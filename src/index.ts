@@ -1306,7 +1306,7 @@ app.post('/api/auth/:projectId/account/sessions/end-all', authMiddleware, async 
   const project = c.get('project');
   const user = c.get('user');
 
-  await authService.revokeAllUserTokens(c.env, project.id, user.id);
+  await accountService.endAllSessions(c.env, project, user);
 
   return c.json({ success: true, message: 'Every device is signed out' });
 });

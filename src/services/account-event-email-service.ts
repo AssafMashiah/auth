@@ -1,0 +1,165 @@
+import type { AccountEventTemplateType, Env } from '../types';
+import { auditService } from './audit-service';
+import { emailService } from './email-service';
+import { projectService } from './project-service';
+import { userService } from './user-service';
+
+/** The four notices the service sends when an account event happens. */
+const ACCOUNT_EVENT_TEMPLATES: AccountEventTemplateType[] = [
+  'address_changed',
+  'password_changed',
+  'sessions_ended',
+  'account_deleted',
+];
+
+/** How many times the service tries before it gives up on a notice. */
+const MAX_ATTEMPTS = 3;
+
+/**
+ * The data of a notice never carries a password, a token or the member's history.
+ * The four notices carry no placeholder at all, so anything here is a mistake.
+ */
+const FORBIDDEN_DATA_KEY = /(password|token|secret|hash|history)/i;
+
+export interface AccountEventEmailInput {
+  /** The project the account belongs to. */
+  projectId: string;
+  /** The account the notice is about. */
+  userId: string;
+  /** The address the notice goes to. */
+  to: string;
+  /** Which of the four notices this is. */
+  template: AccountEventTemplateType;
+  /** What the notice says; the four notices need none. */
+  data?: Record<string, string>;
+}
+
+export interface AccountEventEmailResult {
+  /** True when the notice went out. */
+  sent: boolean;
+  /** How many tries were made. */
+  attempts: number;
+  /** Why it did not go out, in words. */
+  error?: string;
+}
+
+/**
+ * Account Event Email Service - sends the notice of an account event and writes down every attempt.
+ *
+ * The notice goes out through the project's own template, so a project decides what its members read. A notice
+ * that fails is tried again at once, and every try is written down, so a failure is never silent. A notice that
+ * fails does not fail the account action that caused it: the account flow carries on either way.
+ *
+ * The record keeps the template, the try and the outcome. It never keeps the address, a token or a password.
+ */
+export class AccountEventEmailService {
+  /**
+   * Send the notice of one account event.
+   *
+   * @param env - Environment bindings
+   * @param input - The account, the address, the notice and what it says
+   * @returns What happened; never throws into the account flow
+   */
+  async sendAccountEventEmail(
+    env: Env,
+    input: AccountEventEmailInput
+  ): Promise<AccountEventEmailResult> {
+    let attempts = 0;
+    try {
+      const refusal = await this.refusal(env, input);
+      if (refusal) return { sent: false, attempts: 0, error: refusal };
+
+      const data = input.data ?? {};
+      let lastError: string | undefined;
+
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+        attempts = attempt;
+        try {
+          await emailService.sendProjectTemplate(
+            env,
+            input.to,
+            input.projectId,
+            input.template,
+            data
+          );
+        } catch (error) {
+          lastError = this.say(error);
+          await this.record(env, input, attempt, 'failure', lastError);
+          continue;
+        }
+        await this.record(env, input, attempt, 'success');
+        return { sent: true, attempts: attempt };
+      }
+
+      return { sent: false, attempts, error: lastError };
+    } catch (error) {
+      // Nothing that happens here may reach the account flow.
+      return { sent: false, attempts, error: this.say(error) };
+    }
+  }
+
+  /**
+   * The reasons the notice is not sent at all. Each one is a refusal, not a failure: nothing was tried.
+   *
+   * @returns The reason, or null when the notice may go out
+   */
+  private async refusal(env: Env, input: AccountEventEmailInput): Promise<string | null> {
+    if (!ACCOUNT_EVENT_TEMPLATES.includes(input.template)) {
+      return `The template ${input.template} is not one of the four account event notices`;
+    }
+    if (!input.to || !input.to.trim()) {
+      return 'The address the notice goes to is empty';
+    }
+    const forbidden = Object.keys(input.data ?? {}).find((key) => FORBIDDEN_DATA_KEY.test(key));
+    if (forbidden) {
+      return `The data of the notice carries ${forbidden}, which never goes into a notice`;
+    }
+
+    const project = await projectService.getProject(env, input.projectId);
+    if (!project) return 'The project of the account is not there';
+
+    // A gone account is not there any more: the service does not tell it apart from one that never was.
+    const user = await userService.getUserById(env, project.userTableName, input.userId);
+    if (!user) return 'The account is gone, or it was never there';
+    if (!user.emailVerified) return 'The address of the account is not confirmed';
+
+    return null;
+  }
+
+  /**
+   * Write one attempt down. The record holds the template, the try and the outcome, never the address.
+   */
+  private async record(
+    env: Env,
+    input: AccountEventEmailInput,
+    attempt: number,
+    eventStatus: 'success' | 'failure',
+    error?: string
+  ): Promise<void> {
+    try {
+      await auditService.logEvent(env, {
+        projectId: input.projectId,
+        eventType: 'account_event_email',
+        eventStatus,
+        userId: input.userId,
+        eventData: error
+          ? { template: input.template, attempt, error }
+          : { template: input.template, attempt },
+      });
+    } catch (auditError) {
+      // The record is wanted, but the account flow matters more.
+      console.error('The account event notice could not be written down:', auditError);
+    }
+  }
+
+  /**
+   * The words of a failure, without the address: the record never keeps an address.
+   */
+  private say(error: unknown): string {
+    const message = error instanceof Error ? error.message : String(error);
+    return message.replace(/[^\s@]+@[^\s@]+/g, 'the address');
+  }
+}
+
+// Export singleton instance
+export const accountEventEmailService = new AccountEventEmailService();

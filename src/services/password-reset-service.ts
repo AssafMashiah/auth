@@ -3,6 +3,7 @@ import { eq, and, lt, isNull } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { oneTimeTokens } from '../db/schema';
 import { hashToken, hashPassword } from '../utils/crypto';
+import { accountEventEmailService } from './account-event-email-service';
 import { auditService } from './audit-service';
 import { userService } from './user-service';
 import { projectService } from './project-service';
@@ -136,6 +137,15 @@ export class PasswordResetService {
       eventStatus: 'success',
       userId,
       eventData: { email, method: 'reset_token' },
+    });
+
+    // The account is told that its password changed. A notice that fails does not fail the reset.
+    const account = await userService.getUserById(env, project.userTableName, userId);
+    await accountEventEmailService.sendAccountEventEmail(env, {
+      projectId,
+      userId,
+      to: account?.email ?? email,
+      template: 'password_changed',
     });
   }
 

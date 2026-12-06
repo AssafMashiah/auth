@@ -251,6 +251,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
         'password_reset_requested', 'password_reset_completed',
         'email_changed', 'email_change_requested',
         'apple_grant_ended', 'apple_grant_not_ended',
+        'account_event_email',
         'supabase_import_started', 'supabase_import_completed',
         'supabase_import_failed', 'supabase_import_batch_failed'
     )),
@@ -437,7 +438,7 @@ END;
 CREATE TABLE IF NOT EXISTS email_templates (
     id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
     project_id TEXT REFERENCES projects(id) ON DELETE CASCADE, -- NULL for system-wide
-    type TEXT NOT NULL CHECK (type IN ('welcome', 'confirmation', 'password_reset', 'magic_link', 'email_change', 'otp', 'invite', 'followup_member', 'followup_other', 'email_changed')),
+    type TEXT NOT NULL CHECK (type IN ('welcome', 'confirmation', 'password_reset', 'magic_link', 'email_change', 'otp', 'invite', 'followup_member', 'followup_other', 'email_changed', 'address_changed', 'password_changed', 'sessions_ended', 'account_deleted')),
     subject TEXT NOT NULL,
     body_html TEXT NOT NULL,
     body_text TEXT,

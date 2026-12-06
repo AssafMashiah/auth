@@ -5,6 +5,7 @@ import { oneTimeTokens } from '../db/schema';
 import type { Env, Project, User } from '../types';
 import { hashPassword, hashToken, verifyPassword } from '../utils/crypto';
 import { AppError, AuthenticationError, BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
+import { accountEventEmailService } from './account-event-email-service';
 import { auditService } from './audit-service';
 import { authService } from './auth-service';
 import { emailConfirmationService } from './email-confirmation-service';
@@ -168,6 +169,14 @@ export class AccountService {
       eventData: { firstPassword: !user.passwordHash, sessionsEnded },
     });
 
+    // The account is told that its password changed. A notice that fails does not fail the change.
+    await accountEventEmailService.sendAccountEventEmail(env, {
+      projectId: project.id,
+      userId: user.id,
+      to: updated.email,
+      template: 'password_changed',
+    });
+
     return { user: updated };
   }
 
@@ -293,6 +302,20 @@ export class AccountService {
       eventStatus: 'success',
       userId: record.userId as string,
       eventData: { previousEmail, newEmail: record.email },
+    });
+
+    // Both addresses are told: the new one that it is the sign-in name now, the old one that it moved.
+    await accountEventEmailService.sendAccountEventEmail(env, {
+      projectId,
+      userId: record.userId as string,
+      to: record.email,
+      template: 'address_changed',
+    });
+    await accountEventEmailService.sendAccountEventEmail(env, {
+      projectId,
+      userId: record.userId as string,
+      to: previousEmail,
+      template: 'address_changed',
     });
 
     return { email: record.email, previousEmail };
@@ -469,6 +492,23 @@ export class AccountService {
   }
 
   /**
+   * End every session of the account, including the one the request came from, and tell the account about it.
+   *
+   * Ending one session is not this event; this is the one where every session goes.
+   */
+  async endAllSessions(env: Env, project: Project, user: User): Promise<void> {
+    await authService.revokeAllUserTokens(env, project.id, user.id);
+
+    // The account is told that every device was signed out. A notice that fails does not fail the sign-out.
+    await accountEventEmailService.sendAccountEventEmail(env, {
+      projectId: project.id,
+      userId: user.id,
+      to: user.email,
+      template: 'sessions_ended',
+    });
+  }
+
+  /**
    * Delete the account: every session ends and the identity goes, and a record that the account existed stays
    * without the name, the address, the password or the connected identity.
    */
@@ -487,6 +527,14 @@ export class AccountService {
         throw new AuthenticationError('Your password is not correct');
       }
     }
+
+    // The account is told before anything of it goes: the address is still there to tell.
+    await accountEventEmailService.sendAccountEventEmail(env, {
+      projectId: project.id,
+      userId: user.id,
+      to: user.email,
+      template: 'account_deleted',
+    });
 
     await authService.revokeAllUserTokens(env, project.id, user.id);
 

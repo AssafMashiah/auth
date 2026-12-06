@@ -25,6 +25,7 @@ export interface Env {
   APPLE_PRIVATE_KEY?: string; // The Apple .p8 private key (secret); it signs the client secret
   GOOGLE_AUDIENCES?: string; // JSON: { "<projectId>": ["<OAuth client id>", ...] } for Sign in with Google with an ID token
   PROJECT_SENDERS?: string; // JSON: { "<projectId>": { "email": "...", "name": "..." } }, the sender for ProjectMail sends only
+  SERVICE_TOKENS?: string; // JSON: { "<projectId>": "<token>" }, the service tokens of the account administration routes
 }
 
 export interface SystemSettings {
@@ -73,7 +74,19 @@ export type EmailTemplateType =
   | 'invite'
   | 'followup_member'
   | 'followup_other'
-  | 'email_changed';
+  | 'email_changed'
+  | 'address_changed'
+  | 'password_changed'
+  | 'sessions_ended'
+  | 'account_deleted';
+
+/** The notices the service sends when an account event happens: the address changed, the password changed,
+ * every session ended, the account was deleted. */
+export type AccountEventTemplateType =
+  | 'address_changed'
+  | 'password_changed'
+  | 'sessions_ended'
+  | 'account_deleted';
 
 export interface EmailTemplate {
   id: string;
