@@ -45,6 +45,13 @@ export interface AdminActionContext {
   ipAddress?: string;
   /** The client the call came from. */
   userAgent?: string;
+  /**
+   * True when the caller writes the record of the action itself.
+   *
+   * The service's route writes the row itself, so that a call that was refused leaves a row too, and
+   * so that one call never leaves two rows. When this is true, this function writes no row.
+   */
+  callerWritesTheRecord?: boolean;
 }
 
 /**
@@ -160,24 +167,28 @@ export async function changeUserStatus(
     status: args.status,
   });
 
-  await auditService.logEvent(env, {
-    projectId,
-    // audit_logs only accepts listed event types; a status change is an admin action with the change in its data.
-    eventType: 'admin_action',
-    eventStatus: 'success',
-    userId,
-    ipAddress: context.ipAddress,
-    userAgent: context.userAgent,
-    eventData: {
-      action: 'user_status_changed',
-      from: previous.status,
-      to: args.status,
-      // An empty reason is a reason: it is recorded as it is.
-      reason: args.reason ?? null,
-      // The service says who it is, so the record of the action says it too.
-      ...(context.actor ? { actor: context.actor, projectId } : {}),
-    },
-  });
+  // The caller may write the record of the action itself, so that one call never leaves two
+  // rows and a call that was refused leaves a row too.
+  if (!context.callerWritesTheRecord) {
+    await auditService.logEvent(env, {
+      projectId,
+      // audit_logs only accepts listed event types; a status change is an admin action with the change in its data.
+      eventType: 'admin_action',
+      eventStatus: 'success',
+      userId,
+      ipAddress: context.ipAddress,
+      userAgent: context.userAgent,
+      eventData: {
+        action: 'user_status_changed',
+        from: previous.status,
+        to: args.status,
+        // An empty reason is a reason: it is recorded as it is.
+        reason: args.reason ?? null,
+        // The service says who it is, so the record of the action says it too.
+        ...(context.actor ? { actor: context.actor, projectId } : {}),
+      },
+    });
+  }
 
   const identities = await providerIdentityService.list(env, projectId, userId);
   return formatUserListRow(updated, identities);
@@ -319,7 +330,8 @@ export async function resendVerificationEmail(
       user.id
     );
 
-    // Log audit event
+    // Log audit event. The row says which account and which action, and no address: the address
+    // of a member does not stay behind in the record.
     await auditService.logEvent(env, {
       projectId,
       eventType: 'email_confirmation_requested',
@@ -327,7 +339,7 @@ export async function resendVerificationEmail(
       userId,
       ipAddress,
       userAgent,
-      eventData: { email: user.email, action: 'resend' },
+      eventData: { action: 'resend' },
     });
 
     console.log('The confirmation message was sent again for the account');

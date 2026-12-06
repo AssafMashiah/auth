@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../../src/index';
 import { emailService } from '../../src/services/email-service';
+import { auditService } from '../../src/services/audit-service';
+import { providerIdentityService } from '../../src/services/provider-identity-service';
 import { hashToken } from '../../src/utils/crypto';
 import type { Env } from '../../src/types';
 
@@ -327,6 +329,97 @@ describe('The service acts on one account', () => {
     expect(deleted.status).toBe(404);
   });
 
+
+  it('writes one row when the change breaks after the account changed', async () => {
+    insertUser();
+    vi.spyOn(providerIdentityService, 'list').mockRejectedValue(new Error('the identities are not readable'));
+
+    const response = await request('PATCH', `/api/auth/${PROJECT}/service/users/user-1/status`, {
+      status: 'suspended',
+      reason: 'the reason of the owner',
+    });
+
+    // The call failed, and it is recorded once: the change is not written down twice.
+    expect(response.status).toBe(500);
+    const rows = serviceRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].event_status).toBe('failure');
+  });
+
+  it('keeps the reason of the console on the row of a refused call', async () => {
+    insertUser();
+
+    const response = await request('PATCH', `/api/auth/${PROJECT}/service/users/user-2/status`, {
+      status: 'suspended',
+      reason: 'the reason of the owner',
+    });
+
+    expect(response.status).toBe(404);
+    const rows = serviceRows();
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0].event_data)).toMatchObject({
+      action: 'user_status_changed',
+      actor: 'service',
+      projectId: PROJECT,
+      reason: 'the reason of the owner',
+    });
+  });
+
+  it('keeps an empty reason as it is on the row of a refused call', async () => {
+    insertUser();
+
+    const response = await request('PATCH', `/api/auth/${PROJECT}/service/users/user-2/status`, {
+      status: 'suspended',
+      reason: '',
+    });
+
+    expect(response.status).toBe(404);
+    const rows = serviceRows();
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0].event_data).reason).toBe('');
+  });
+
+  it('keeps the answer the same when the record cannot be written', async () => {
+    insertUser();
+    const original = auditService.logEvent.bind(auditService);
+    vi.spyOn(auditService, 'logEvent').mockImplementation(async (env: any, data: any) => {
+      if (data.eventType === 'admin_action') throw new Error('the audit table is down');
+      return original(env, data);
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    // The action happened: the account is gone, and the answer says so.
+    const deleted = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+    expect(deleted.status).toBe(200);
+    expect(userRow().status).toBe('deleted');
+
+    // A refusal stays a refusal: the console reads a 404 as a refusal and not as an outage.
+    const missing = await request('PATCH', `/api/auth/${PROJECT}/service/users/user-2/status`, {
+      status: 'suspended',
+      reason: 'the reason of the owner',
+    });
+    expect(missing.status).toBe(404);
+
+    // The failure of the record is written down in the log of the Worker.
+    expect(logged).toHaveBeenCalled();
+  });
+
+  it('writes no address in the record of the confirmation that was sent again', async () => {
+    insertUser({ email_verified: 0 });
+
+    const response = await request('POST', `/api/auth/${PROJECT}/service/users/user-1/resend-verification`, {});
+    expect(response.status).toBe(200);
+
+    const rows = sqlite
+      .prepare(`SELECT user_id, event_data FROM audit_logs
+                WHERE event_type = 'email_confirmation_requested' ORDER BY rowid`)
+      .all() as any[];
+    const resend = rows.filter(row => JSON.parse(row.event_data)?.action === 'resend');
+    expect(resend).toHaveLength(1);
+    // The row says which account and which action, and no address.
+    expect(resend[0].user_id).toBe('user-1');
+    expect(resend[0].event_data).not.toContain('member@example.com');
+  });
   it('never answers with a password, a hash or a token', async () => {
     insertUser({ email_verified: 0 });
     await insertSession('session-1', 'the-session-token');

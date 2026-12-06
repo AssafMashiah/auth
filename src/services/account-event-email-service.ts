@@ -167,11 +167,13 @@ export class AccountEventEmailService {
     eventData: Record<string, any>
   ): Promise<void> {
     try {
+      // The project and the account of a call that carried none are not known: the row is written
+      // without them, because the columns are nullable and the row is wanted.
       await auditService.logEvent(env, {
-        projectId: input?.projectId ?? '',
+        projectId: input?.projectId || undefined,
         eventType: 'account_event_email',
         eventStatus,
-        userId: input?.userId ?? '',
+        userId: input?.userId || undefined,
         eventData,
       });
     } catch (auditError) {

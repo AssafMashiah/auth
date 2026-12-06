@@ -26,11 +26,12 @@ export async function serviceAuthMiddleware(
   }
 
   const tokens = readServiceTokens(c.env);
-  const expected = tokens[projectId];
 
-  // A project without a token of its own is refused the same way a wrong token is refused: the answer
+  // A project without a token of its own is compared just the same, so that it cannot be told apart
+  // from a wrong token by how long the answer takes. The empty token matches nothing, and the answer
   // says nothing about which projects have a token.
-  if (!expected || !(await digestMatches(token, expected))) {
+  const expected = tokenOf(tokens, projectId) ?? '';
+  if (!(await digestMatches(token, expected))) {
     throw new AuthenticationError('The service token is not valid');
   }
 
@@ -60,13 +61,30 @@ function readServiceTokens(env: Env): Record<string, string> {
     throw new ServiceUnavailableError('The service tokens could not be read');
   }
 
-  const tokens: Record<string, string> = {};
+  // The map has no prototype of its own, so a project cannot be named after one.
+  const tokens: Record<string, string> = Object.create(null);
   for (const [projectId, token] of Object.entries(parsed as Record<string, unknown>)) {
-    if (typeof token === 'string' && token.length > 0) {
-      tokens[projectId] = token;
+    if (typeof token !== 'string' || token.length === 0) {
+      // A map whose values are not tokens cannot be read: the service cannot answer at all.
+      throw new ServiceUnavailableError('The service tokens could not be read');
     }
+    tokens[projectId] = token;
   }
   return tokens;
+}
+
+/**
+ * The token of a project, looked up as an own property of the map.
+ *
+ * The prototype of the map is not the map: a project called "constructor" or "toString" has no
+ * token of its own.
+ *
+ * @param tokens - The tokens of the service, one per project
+ * @param projectId - The project of the path
+ * @returns The token of the project, or nothing when it has none
+ */
+export function tokenOf(tokens: Record<string, string>, projectId: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(tokens, projectId) ? tokens[projectId] : undefined;
 }
 
 /**

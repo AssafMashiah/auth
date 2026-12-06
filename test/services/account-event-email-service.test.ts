@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountEventEmailService } from '../../src/services/account-event-email-service';
 import { emailService } from '../../src/services/email-service';
 import { projectService } from '../../src/services/project-service';
+import { auditService } from '../../src/services/audit-service';
 import type { Env } from '../../src/types';
 
 /**
@@ -322,6 +323,20 @@ describe('AccountEventEmailService', () => {
     }
 
     expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
+  });
+
+  it('writes the failure of a malformed call without a project', async () => {
+    const log = vi.spyOn(auditService, 'logEvent');
+
+    const result = await accountEventEmailService.sendAccountEventEmail(env, undefined as any);
+
+    expect(result.sent).toBe(false);
+    // The project of the call is not known, so the row carries none: the column is nullable and the
+    // row is really written.
+    expect(log).toHaveBeenCalledWith(env, expect.objectContaining({
+      projectId: undefined,
+      userId: undefined,
+    }));
   });
 
   it('never leaves the address in the record', async () => {

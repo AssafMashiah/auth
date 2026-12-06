@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { serviceAuthMiddleware } from '../../src/middleware/service-auth';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { serviceAuthMiddleware, tokenOf } from '../../src/middleware/service-auth';
 import type { Env } from '../../src/types';
 
 /**
@@ -32,6 +32,8 @@ const envWith = (value: string | undefined): Record<string, unknown> =>
   (value === undefined ? {} : { SERVICE_TOKENS: value });
 
 describe('service auth middleware', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
   it('lets the token of the project through', async () => {
     const next = vi.fn();
     const context = createContext({
@@ -99,6 +101,45 @@ describe('service auth middleware', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it('does the same work whether or not the project has a token', async () => {
+    const digest = vi.spyOn(globalThis.crypto.subtle, 'digest');
+    const next = vi.fn();
+    const context = createContext({
+      header: `Bearer ${TOKEN}`,
+      projectId: 'project_without_a_token',
+      env: envWith(JSON.stringify({ [PROJECT]: TOKEN })),
+    });
+
+    await expect(serviceAuthMiddleware(context, next)).rejects.toMatchObject({ statusCode: 401 });
+
+    // The token is compared even when there is nothing to compare it with, so a project without a
+    // token cannot be told apart from a wrong token by how long the answer takes.
+    expect(digest).toHaveBeenCalledTimes(2);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('never takes a token from the prototype of the map', async () => {
+    const next = vi.fn();
+
+    for (const projectId of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const context = createContext({
+        header: `Bearer ${TOKEN}`,
+        projectId,
+        env: envWith(JSON.stringify({ [PROJECT]: TOKEN })),
+      });
+
+      await expect(serviceAuthMiddleware(context, next)).rejects.toMatchObject({ statusCode: 401 });
+    }
+
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('looks a project up as an own property only', () => {
+    expect(tokenOf({} as Record<string, string>, 'constructor')).toBeUndefined();
+    expect(tokenOf({} as Record<string, string>, '__proto__')).toBeUndefined();
+    expect(tokenOf({ toString: 'a-token' } as Record<string, string>, 'toString')).toBe('a-token');
+  });
+
   it('answers that the service is not there when the tokens are not configured', async () => {
     const next = vi.fn();
     const context = createContext({
@@ -135,6 +176,22 @@ describe('service auth middleware', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it('answers that the service is not there when a token in the map is not a token', async () => {
+    const next = vi.fn();
+
+    for (const tokens of [{ [PROJECT]: 42 }, { [PROJECT]: null }, { [PROJECT]: '' }, { [PROJECT]: TOKEN, other: {} }]) {
+      const context = createContext({
+        header: `Bearer ${TOKEN}`,
+        projectId: PROJECT,
+        env: envWith(JSON.stringify(tokens)),
+      });
+
+      await expect(serviceAuthMiddleware(context, next)).rejects.toMatchObject({ statusCode: 503 });
+    }
+
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it('never writes the token down in the refusal', async () => {
     const next = vi.fn();
     const context = createContext({
@@ -146,6 +203,7 @@ describe('service auth middleware', () => {
     const failure = await serviceAuthMiddleware(context, next).catch((error: any) => error);
 
     expect(String(failure.message)).not.toContain('the-wrong-token');
-    expect(JSON.stringify(failure)).not.toContain('the-wrong-token');
+    // The whole error, in the form a log would carry it: the token may not be in it either.
+    expect(String(failure)).not.toContain('the-wrong-token');
   });
 });

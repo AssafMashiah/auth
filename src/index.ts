@@ -1293,6 +1293,10 @@ async function serviceAccount(env: Env, projectId: string, userId: string) {
  * The record of one service action: who acted, on which account of which project, and why.
  *
  * The token, the hash and the password never come near it.
+ *
+ * A record that cannot be written never changes the answer the caller gets: an action that happened
+ * stays a success, and a refusal stays a refusal. The failure of the record is written down in the
+ * log of the Worker.
  */
 async function recordServiceAction(
   c: Context<{ Bindings: Env; Variables: Variables }>,
@@ -1302,22 +1306,30 @@ async function recordServiceAction(
     userId: string;
     reason?: string;
     eventStatus?: 'success' | 'failure';
+    /** What else the row says about the action, such as where the account came from and went. */
+    extra?: Record<string, unknown>;
   }
 ) {
-  await auditService.logEvent(c.env, {
-    projectId: input.projectId,
-    eventType: 'admin_action',
-    eventStatus: input.eventStatus ?? 'success',
-    userId: input.userId,
-    ipAddress: getIpAddress(c.req.raw),
-    userAgent: getUserAgent(c.req.raw),
-    eventData: {
-      action: input.action,
-      actor: 'service',
+  try {
+    await auditService.logEvent(c.env, {
       projectId: input.projectId,
-      ...(input.reason === undefined ? {} : { reason: input.reason }),
-    },
-  });
+      eventType: 'admin_action',
+      eventStatus: input.eventStatus ?? 'success',
+      userId: input.userId,
+      ipAddress: getIpAddress(c.req.raw),
+      userAgent: getUserAgent(c.req.raw),
+      eventData: {
+        action: input.action,
+        actor: 'service',
+        projectId: input.projectId,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.extra ?? {}),
+      },
+    });
+  } catch (auditError) {
+    // The record is wanted, but the answer the caller gets matters more.
+    console.error('The service action could not be written down:', auditError);
+  }
 }
 
 /**
@@ -1347,15 +1359,24 @@ app.patch('/api/auth/:projectId/service/users/:userId/status', serviceAuthMiddle
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
 
+  // The reason the console sent and where the account stood: both are written on the row of the
+  // call, whether the call went through or was refused.
+  let reason: string | undefined;
+  let from: string | undefined;
+  let to: string | undefined;
+
   try {
     const body = await parseJsonBody(c);
     // The console sends the reason as it is: an empty reason is a reason, and it is never a refusal.
     const data = validate(serviceUserStatusSchema, body);
+    reason = data.reason;
+    to = data.status;
 
-    const { project } = await serviceAccount(c.env, projectId, userId);
+    const { project, user } = await serviceAccount(c.env, projectId, userId);
+    from = user.status;
 
-    // The change writes the record of the action itself: it says where the account came from and
-    // where it went.
+    // The change writes no row of its own: the route writes the one row of this call, so that one
+    // call never leaves two rows.
     const row = await changeUserStatus(
       c.env,
       projectId,
@@ -1366,8 +1387,18 @@ app.patch('/api/auth/:projectId/service/users/:userId/status', serviceAuthMiddle
         actor: 'service',
         ipAddress: getIpAddress(c.req.raw),
         userAgent: getUserAgent(c.req.raw),
+        callerWritesTheRecord: true,
       }
     );
+
+    await recordServiceAction(c, {
+      action: 'user_status_changed',
+      projectId,
+      userId,
+      reason: data.reason,
+      eventStatus: 'success',
+      extra: { from, to },
+    });
 
     return c.json({
       success: true,
@@ -1379,7 +1410,9 @@ app.patch('/api/auth/:projectId/service/users/:userId/status', serviceAuthMiddle
       action: 'user_status_changed',
       projectId,
       userId,
+      reason,
       eventStatus: 'failure',
+      extra: { from, to },
     });
     throw error;
   }
