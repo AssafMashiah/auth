@@ -30,6 +30,21 @@ function d1(sqlite: DatabaseSync) {
         },
       };
     },
+    /**
+     * D1 runs a batch as one transaction: every statement of it, or none of them.
+     */
+    async batch(statements: { run(): Promise<unknown> }[]) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
   };
 }
 
@@ -415,6 +430,24 @@ describe('Account routes', () => {
     const row = sqlite.prepare(`SELECT status FROM ${USER_TABLE}`).get() as any;
     expect(row.status).toBe('deleted');
     expect(logged).toHaveBeenCalled();
+  });
+
+  it('leaves no address behind in the rows nobody wrote under the account', async () => {
+    insertUser({ password_hash: await hashPassword('StrongPass1') });
+    // The service wrote the address down without saying whose it was.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-unattributed', 'calisthenics_care', 'password_reset_requested', 'failure', NULL, '{"email":"member@example.com","error":"the mail layer refused"}', '2026-01-01 00:00:00')`
+    ).run();
+    token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+
+    const response = await request('DELETE', '/api/auth/calisthenics_care/account', { password: 'StrongPass1' });
+
+    expect(response.status).toBe(200);
+    const row = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-unattributed'`)
+      .get() as any;
+    expect(row.event_data).not.toContain('member@example.com');
   });
 
   it('answers accountCreated when the Apple sign-in opens an account', async () => {

@@ -33,6 +33,21 @@ function d1(sqlite: DatabaseSync) {
         },
       };
     },
+    /**
+     * D1 runs a batch as one transaction: every statement of it, or none of them.
+     */
+    async batch(statements: { run(): Promise<unknown> }[]) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
   };
 }
 
@@ -454,7 +469,7 @@ describe('The service acts on one account', () => {
     }
   });
 
-  it('writes no address in the row of a confirmation that failed', async () => {
+  it('writes no address in the row of the resend that failed', async () => {
     insertUser({ email_verified: 0 });
     vi.spyOn(emailService, 'sendConfirmationEmail').mockRejectedValue(
       new Error('the provider refused member@example.com')
@@ -464,13 +479,15 @@ describe('The service acts on one account', () => {
 
     expect(response.status).toBe(500);
     const rows = sqlite
-      .prepare(`SELECT event_data FROM audit_logs WHERE event_type = 'email_confirmation_requested'`)
+      .prepare(`SELECT event_status, event_data FROM audit_logs WHERE event_type = 'email_confirmation_requested'`)
       .all() as any[];
-    expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) {
-      // The mail layer may quote the address it refused: the record may not.
-      expect(row.event_data).not.toContain('member@example.com');
-    }
+    // The row of the resend itself is the one this task owns: the mail layer may quote the
+    // address it refused, and the record may not. The row the confirmation wrote is the
+    // confirmation's own business.
+    const failure = rows.find(row => row.event_status === 'failure');
+    expect(failure).toBeTruthy();
+    expect(JSON.parse(failure.event_data).action).toBe('resend');
+    expect(failure.event_data).not.toContain('member@example.com');
   });
 
   it('deletes the account even when the row of the deletion cannot be written', async () => {
@@ -555,6 +572,20 @@ describe('The service acts on one account', () => {
       `INSERT INTO password_reset_tokens (id, user_id, project_id, email, token_hash, created_at, expires_at)
        VALUES ('reset-1', 'user-1', ?, 'amos@example.com', 'the-hash', 1, 9999999999)`
     ).run(PROJECT);
+    // Rows nobody wrote under the account: the service wrote the address down without saying
+    // whose it was.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-unattributed', ?, 'password_reset_requested', 'failure', NULL, '{"email":"amos@example.com","error":"the mail layer refused"}', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO auth_attempts (id, project_id, attempt_type, email, ip_address, success, user_id, created_at)
+       VALUES ('attempt-unattributed', ?, 'login', 'amos@example.com', '127.0.0.1', 0, NULL, '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO one_time_tokens (id, project_id, user_id, email, token_hash, token_type, expires_at, used_at, created_at, attempts)
+       VALUES ('token-unattributed', ?, NULL, 'amos@example.com', 'the-hash', 'confirmation', 9999999999, NULL, 1, 0)`
+    ).run(PROJECT);
 
     const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
 
@@ -584,6 +615,136 @@ describe('The service acts on one account', () => {
       .get() as any;
     expect(audits.count).toBeGreaterThan(0);
   });
+  it('leaves no address behind in the rows nobody wrote under the account', async () => {
+    insertUser();
+    // The service wrote the address down without saying whose it was: the row of a request that
+    // failed before the account was known.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-unattributed', ?, 'password_reset_requested', 'failure', NULL, '{"email":"member@example.com","error":"the mail layer refused"}', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO auth_attempts (id, project_id, attempt_type, email, ip_address, success, user_id, created_at)
+       VALUES ('attempt-unattributed', ?, 'login', 'member@example.com', '127.0.0.1', 0, NULL, '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO one_time_tokens (id, project_id, user_id, email, token_hash, token_type, expires_at, used_at, created_at, attempts)
+       VALUES ('token-unattributed', ?, NULL, 'member@example.com', 'the-hash', 'confirmation', 9999999999, NULL, 1, 0)`
+    ).run(PROJECT);
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    const row = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-unattributed'`)
+      .get() as any;
+    expect(row.event_data).not.toContain('member@example.com');
+    const attempt = sqlite
+      .prepare(`SELECT email FROM auth_attempts WHERE id = 'attempt-unattributed'`)
+      .get() as any;
+    expect(attempt.email).toBeNull();
+    const token = sqlite
+      .prepare(`SELECT id FROM one_time_tokens WHERE id = 'token-unattributed'`)
+      .get();
+    expect(token).toBeUndefined();
+  });
+
+  it('leaves the rows of another account alone when the reason of the owner holds an address', async () => {
+    insertUser();
+    // Another member of the same project, with an attempt and a link of their own.
+    sqlite.prepare(
+      `INSERT INTO auth_attempts (id, project_id, attempt_type, email, ip_address, success, user_id, created_at)
+       VALUES ('attempt-other', ?, 'login', 'other@example.com', '127.0.0.1', 0, 'user-2', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO one_time_tokens (id, project_id, user_id, email, token_hash, token_type, expires_at, used_at, created_at, attempts)
+       VALUES ('token-other', ?, 'user-2', 'other@example.com', 'the-hash', 'recovery', 9999999999, NULL, 1, 0)`
+    ).run(PROJECT);
+
+    // The owner of the console wrote an address into the reason of the call. The reason is free
+    // text: it says nothing about whose account the address is.
+    const suspended = await request('PATCH', `/api/auth/${PROJECT}/service/users/user-1/status`, {
+      status: 'suspended',
+      reason: 'the reason of the owner: other@example.com',
+    });
+    expect(suspended.status).toBe(200);
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+    expect(response.status).toBe(200);
+
+    // The rows of the other account are untouched: the address of a free text reason is not the
+    // address of this account.
+    const attempt = sqlite
+      .prepare(`SELECT email FROM auth_attempts WHERE id = 'attempt-other'`)
+      .get() as any;
+    expect(attempt.email).toBe('other@example.com');
+    const token = sqlite.prepare(`SELECT id FROM one_time_tokens WHERE id = 'token-other'`).get();
+    expect(token).toBeTruthy();
+  });
+
+  it('takes the address of the account out of the rows that spell it in another case', async () => {
+    insertUser();
+    sqlite.prepare(
+      `INSERT INTO auth_attempts (id, project_id, attempt_type, email, ip_address, success, user_id, created_at)
+       VALUES ('attempt-loud', ?, 'login', 'MEMBER@EXAMPLE.COM', '127.0.0.1', 0, NULL, '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO one_time_tokens (id, project_id, user_id, email, token_hash, token_type, expires_at, used_at, created_at, attempts)
+       VALUES ('token-loud', ?, NULL, 'MEMBER@EXAMPLE.COM', 'the-hash', 'recovery', 9999999999, NULL, 1, 0)`
+    ).run(PROJECT);
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+    const attempt = sqlite
+      .prepare(`SELECT email FROM auth_attempts WHERE id = 'attempt-loud'`)
+      .get() as any;
+    expect(attempt.email).toBeNull();
+    const token = sqlite.prepare(`SELECT id FROM one_time_tokens WHERE id = 'token-loud'`).get();
+    expect(token).toBeUndefined();
+  });
+
+  it('deletes the account even when the scrub breaks, and says the scrub did not complete', async () => {
+    insertUser();
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', '{"email":"member@example.com","method":"password"}', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO auth_attempts (id, project_id, attempt_type, email, ip_address, success, user_id, created_at)
+       VALUES ('attempt-1', ?, 'login', 'member@example.com', '127.0.0.1', 0, 'user-1', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    // One statement of the scrub cannot be written: the attempts of the service are closed.
+    sqlite.exec(
+      `CREATE TRIGGER attempts_are_closed BEFORE UPDATE ON auth_attempts
+       BEGIN SELECT RAISE(ABORT, 'the attempts are not writable'); END;`
+    );
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    // The account is gone, and the answer says so: the console is not told that the service is
+    // down.
+    expect(response.status).toBe(200);
+    const row = userRow();
+    expect(row.status).toBe('deleted');
+    expect(row.email).not.toContain('member@example.com');
+
+    // The record says the scrub did not complete: it is never quiet.
+    const deleted = sqlite
+      .prepare(`SELECT event_status, event_data FROM audit_logs WHERE event_type = 'user_deleted'`)
+      .get() as any;
+    expect(deleted).toBeTruthy();
+    expect(deleted.event_status).toBe('warning');
+    expect(JSON.parse(deleted.event_data).scrub).toBe('incomplete');
+    expect(logged).toHaveBeenCalled();
+
+    // The scrub goes as one unit: what it did not finish is still there, and the record says so.
+    const audit = sqlite.prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-1'`).get() as any;
+    expect(audit.event_data).toContain('member@example.com');
+  });
+
   it('never answers with a password, a hash or a token', async () => {
     insertUser({ email_verified: 0 });
     await insertSession('session-1', 'the-session-token');

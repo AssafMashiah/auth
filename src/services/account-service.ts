@@ -634,22 +634,33 @@ export class AccountService {
       }
     }
 
+    // The identity of the account goes first: the name, the address, the password, the phone
+    // and the avatar. An account that is still active must never be left half scrubbed: a failure
+    // after this point leaves an account that is gone, never a live one.
+    await userService.removeIdentity(env, project.userTableName, user.id);
+
     // Nothing of the account is left in any table of the service: the ways in, the links, the grant
     // at Apple and the address in the rows of the audit log and of the attempts go. The record that
     // the account existed stays.
-    await accountScrubService.scrubAccount(env, project, user);
-
-    // The row of the account goes too: the name, the address, the password, the phone and the avatar.
-    await userService.removeIdentity(env, project.userTableName, user.id);
+    //
+    // The scrub goes as one unit, and a scrub that breaks does not undo the deletion: the account
+    // is already gone. The failure is written down, so it is never quiet.
+    let scrubComplete = true;
+    try {
+      await accountScrubService.scrubAccount(env, project, user);
+    } catch (error) {
+      scrubComplete = false;
+      console.error('The account was deleted, but its rows were not all scrubbed:', error);
+    }
 
     // The account is gone, and the record says so. A row that cannot be written does not turn a
     // deletion that happened into an error.
     await this.recordQuietly(env, {
       projectId: project.id,
       eventType: 'user_deleted',
-      eventStatus: 'success',
+      eventStatus: scrubComplete ? 'success' : 'warning',
       userId: user.id,
-      eventData: { by: actor },
+      eventData: scrubComplete ? { by: actor } : { by: actor, scrub: 'incomplete' },
     });
   }
 }

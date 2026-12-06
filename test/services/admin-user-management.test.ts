@@ -16,6 +16,16 @@ vi.mock('../../src/services/audit-service', () => ({
 vi.mock('../../src/services/email-service', () => ({
   emailService: {
     sendPasswordResetEmail: vi.fn().mockResolvedValue(undefined),
+    sendConfirmationEmail: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
+vi.mock('../../src/services/email-confirmation-service', () => ({
+  emailConfirmationService: {
+    createConfirmationToken: vi.fn().mockResolvedValue({
+      token: 'mock-confirmation-token',
+      tokenId: 'mock-token-id',
+    }),
   },
 }));
 
@@ -74,6 +84,7 @@ import {
   formatUserDetailRow,
   changeUserStatus,
   initiateAdminPasswordReset,
+  resendVerificationEmail,
 } from '../../src/services/admin-user-service';
 import { assertUserCanRefresh } from '../../src/services/auth-service';
 
@@ -576,6 +587,48 @@ describe('assertUserCanRefresh (A3 refresh gate)', () => {
   it('does not throw when user.status is active', () => {
     const active = makeUserRow({ status: 'active' });
     expect(() => assertUserCanRefresh(active)).not.toThrow();
+  });
+});
+
+// =====================================================================
+// The resend of the confirmation: the row of a failure that is not an Error
+// =====================================================================
+
+describe('resendVerificationEmail', () => {
+  it('writes the row of a failure that is not an Error, and lets the original failure through', async () => {
+    const env = createMockEnv();
+    const mockDB = env.DB as any;
+    mockDB.prepare.mockReturnValue({
+      bind: vi.fn().mockReturnValue({
+        first: vi.fn().mockResolvedValue(makeUserRow({ emailVerified: false })),
+      }),
+    });
+    // The mail layer refused with something that is not an Error.
+    vi.mocked(emailService.sendConfirmationEmail).mockRejectedValueOnce(
+      'the mail layer refused alice@example.com'
+    );
+
+    let caught: unknown;
+    try {
+      await resendVerificationEmail(env, 'proj-1', 'user-1');
+    } catch (error) {
+      caught = error;
+    }
+
+    // The original failure is the one that comes out: the record does not mask it.
+    expect(caught).toBe('the mail layer refused alice@example.com');
+
+    // The row of the failure is written down, and it holds no address.
+    expect(auditService.logEvent).toHaveBeenCalledWith(
+      env,
+      expect.objectContaining({
+        eventType: 'email_confirmation_requested',
+        eventStatus: 'failure',
+        eventData: expect.objectContaining({ action: 'resend' }),
+      })
+    );
+    const row = vi.mocked(auditService.logEvent).mock.calls.at(-1)![1] as any;
+    expect(row.eventData.error).not.toContain('alice@example.com');
   });
 });
 

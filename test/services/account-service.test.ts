@@ -30,6 +30,21 @@ function d1(sqlite: DatabaseSync) {
         },
       };
     },
+    /**
+     * D1 runs a batch as one transaction: every statement of it, or none of them.
+     */
+    async batch(statements: { run(): Promise<unknown> }[]) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
   };
 }
 

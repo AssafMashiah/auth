@@ -348,7 +348,9 @@ export async function resendVerificationEmail(
     return { sent: true, userId: user.id };
   } catch (error: any) {
     // Log audit event for failure. The mail layer may quote the address it refused: the record
-    // never keeps an address.
+    // never keeps an address. A failure that is not an Error has no message: the reason is written
+    // as it is, and the failure that came is the one that goes out.
+    const reason = error instanceof Error ? error.message : String(error);
     await auditService.logEvent(env, {
       projectId,
       eventType: 'email_confirmation_requested',
@@ -356,7 +358,7 @@ export async function resendVerificationEmail(
       userId,
       ipAddress,
       userAgent,
-      eventData: { action: 'resend', error: withoutAddresses(error.message) },
+      eventData: { action: 'resend', error: withoutAddresses(reason) },
     });
 
     throw error;
