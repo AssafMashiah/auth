@@ -1,5 +1,6 @@
 import type { Env, User } from '../types';
 import { NotFoundError, BadRequestError } from '../utils/errors';
+import { withoutAddresses } from '../utils/helpers';
 import { userService } from './user-service';
 import { providerIdentityService, type ProviderIdentity } from './provider-identity-service';
 import { projectService } from './project-service';
@@ -346,7 +347,8 @@ export async function resendVerificationEmail(
 
     return { sent: true, userId: user.id };
   } catch (error: any) {
-    // Log audit event for failure
+    // Log audit event for failure. The mail layer may quote the address it refused: the record
+    // never keeps an address.
     await auditService.logEvent(env, {
       projectId,
       eventType: 'email_confirmation_requested',
@@ -354,7 +356,7 @@ export async function resendVerificationEmail(
       userId,
       ipAddress,
       userAgent,
-      eventData: { action: 'resend', error: error.message },
+      eventData: { action: 'resend', error: withoutAddresses(error.message) },
     });
 
     throw error;

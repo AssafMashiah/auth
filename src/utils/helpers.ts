@@ -147,6 +147,19 @@ export function generateUserTableName(projectId: string): string {
 }
 
 /**
+ * The words of a message, without the address of a member in them.
+ *
+ * The mail layer may quote the address it refused, and a record never keeps an address: the words
+ * around it are kept, so the reason of a failure is still readable.
+ *
+ * @param text - The words of the message
+ * @returns The same words, with every address in them taken out
+ */
+export function withoutAddresses(text: string): string {
+  return text.replace(/[^\s@]+@[^\s@]+/g, 'the address');
+}
+
+/**
  * Mask sensitive data for logging
  * @param data - Data to mask
  * @returns Masked string

@@ -135,9 +135,9 @@ describe('service auth middleware', () => {
   });
 
   it('looks a project up as an own property only', () => {
-    expect(tokenOf({} as Record<string, string>, 'constructor')).toBeUndefined();
-    expect(tokenOf({} as Record<string, string>, '__proto__')).toBeUndefined();
-    expect(tokenOf({ toString: 'a-token' } as Record<string, string>, 'toString')).toBe('a-token');
+    expect(tokenOf({}, 'constructor')).toBeUndefined();
+    expect(tokenOf({}, '__proto__')).toBeUndefined();
+    expect(tokenOf({ toString: 'a-token' }, 'toString')).toBe('a-token');
   });
 
   it('answers that the service is not there when the tokens are not configured', async () => {
@@ -176,19 +176,54 @@ describe('service auth middleware', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it('answers that the service is not there when a token in the map is not a token', async () => {
+  it('answers that the service is not there when the entry of the project is not a token', async () => {
     const next = vi.fn();
 
-    for (const tokens of [{ [PROJECT]: 42 }, { [PROJECT]: null }, { [PROJECT]: '' }, { [PROJECT]: TOKEN, other: {} }]) {
+    for (const entry of [42, null, {}, []]) {
       const context = createContext({
         header: `Bearer ${TOKEN}`,
         projectId: PROJECT,
-        env: envWith(JSON.stringify(tokens)),
+        env: envWith(JSON.stringify({ [PROJECT]: entry })),
       });
 
       await expect(serviceAuthMiddleware(context, next)).rejects.toMatchObject({ statusCode: 503 });
     }
 
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('answers that the service is not there only for the project whose entry cannot be read', async () => {
+    const next = vi.fn();
+    const tokens = JSON.stringify({ [PROJECT]: TOKEN, project_with_a_broken_entry: 42 });
+
+    const broken = createContext({
+      header: `Bearer ${TOKEN}`,
+      projectId: 'project_with_a_broken_entry',
+      env: envWith(tokens),
+    });
+    await expect(serviceAuthMiddleware(broken, next)).rejects.toMatchObject({ statusCode: 503 });
+
+    // The other project keeps working: one project's mistake is not everybody's outage.
+    const working = createContext({
+      header: `Bearer ${TOKEN}`,
+      projectId: PROJECT,
+      env: envWith(tokens),
+    });
+    await serviceAuthMiddleware(working, next);
+
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a project whose entry is an empty string', async () => {
+    const next = vi.fn();
+    const context = createContext({
+      header: `Bearer ${TOKEN}`,
+      projectId: 'project_with_an_empty_entry',
+      env: envWith(JSON.stringify({ project_with_an_empty_entry: '' })),
+    });
+
+    // The project has no token of its own, so any token that is given is a wrong one.
+    await expect(serviceAuthMiddleware(context, next)).rejects.toMatchObject({ statusCode: 401 });
     expect(next).not.toHaveBeenCalled();
   });
 

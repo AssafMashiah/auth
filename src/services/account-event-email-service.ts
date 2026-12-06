@@ -1,4 +1,5 @@
 import type { AccountEventTemplateType, Env } from '../types';
+import { withoutAddresses } from '../utils/helpers';
 import { auditService } from './audit-service';
 import { emailService } from './email-service';
 import { projectService } from './project-service';
@@ -187,7 +188,7 @@ export class AccountEventEmailService {
    */
   private say(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error);
-    return message.replace(/[^\s@]+@[^\s@]+/g, 'the address');
+    return withoutAddresses(message);
   }
 }
 

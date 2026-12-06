@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import app from '../../src/index';
 import { jwtService } from '../../src/services/jwt-service';
 import { emailService } from '../../src/services/email-service';
+import { auditService } from '../../src/services/audit-service';
 import { recordGrant } from '../../src/services/apple-grant-service';
 import { hashPassword } from '../../src/utils/crypto';
 import type { Env, Project } from '../../src/types';
@@ -394,6 +395,26 @@ describe('Account routes', () => {
     expect(row.email).toBe('deleted-user-1@deleted.invalid');
     const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
     expect(identities).toHaveLength(0);
+  });
+
+  it('deletes the account even when the row of the deletion cannot be written', async () => {
+    insertUser({ password_hash: await hashPassword('StrongPass1') });
+    insertIdentity('google', 'google-sub-1');
+    token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+    const original = auditService.logEvent.bind(auditService);
+    vi.spyOn(auditService, 'logEvent').mockImplementation(async (env: any, data: any) => {
+      if (data.eventType === 'user_deleted') throw new Error('the audit table is down');
+      return original(env, data);
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request('DELETE', '/api/auth/calisthenics_care/account', { password: 'StrongPass1' });
+
+    // The account is gone, and the answer says so.
+    expect(response.status).toBe(200);
+    const row = sqlite.prepare(`SELECT status FROM ${USER_TABLE}`).get() as any;
+    expect(row.status).toBe('deleted');
+    expect(logged).toHaveBeenCalled();
   });
 
   it('answers accountCreated when the Apple sign-in opens an account', async () => {

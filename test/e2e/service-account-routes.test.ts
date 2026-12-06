@@ -109,6 +109,29 @@ describe('The service acts on one account', () => {
   const userRow = () =>
     sqlite.prepare(`SELECT * FROM ${USER_TABLE} WHERE id = 'user-1'`).get() as any;
 
+  /**
+   * Every value of every row of every table of the service.
+   *
+   * This is how a test asks "is anything of this account left anywhere?", without a list of the
+   * places it could be.
+   */
+  const everyValue = () => {
+    const tables = sqlite
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
+      .all() as any[];
+    const values: { table: string; value: string }[] = [];
+    for (const { name } of tables) {
+      const rows = sqlite.prepare(`SELECT * FROM ${name}`).all() as any[];
+      for (const row of rows) {
+        for (const value of Object.values(row)) {
+          if (value === null || value === undefined) continue;
+          values.push({ table: name, value: String(value) });
+        }
+      }
+    }
+    return values;
+  };
+
   const serviceRows = () =>
     sqlite
       .prepare(
@@ -404,21 +427,162 @@ describe('The service acts on one account', () => {
     expect(logged).toHaveBeenCalled();
   });
 
-  it('writes no address in the record of the confirmation that was sent again', async () => {
+  it('leaves no address behind in the rows the confirmation wrote', async () => {
     insertUser({ email_verified: 0 });
 
-    const response = await request('POST', `/api/auth/${PROJECT}/service/users/user-1/resend-verification`, {});
-    expect(response.status).toBe(200);
+    const sent = await request('POST', `/api/auth/${PROJECT}/service/users/user-1/resend-verification`, {});
+    expect(sent.status).toBe(200);
 
+    // The call wrote rows of its own: the token that was made, and the resend.
+    const before = sqlite
+      .prepare(`SELECT COUNT(*) AS count FROM audit_logs WHERE event_type = 'email_confirmation_requested'`)
+      .get() as any;
+    expect(before.count).toBeGreaterThanOrEqual(2);
+
+    const deleted = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+    expect(deleted.status).toBe(200);
+
+    // Every row the call wrote is still there, and none of them holds the address.
     const rows = sqlite
       .prepare(`SELECT user_id, event_data FROM audit_logs
                 WHERE event_type = 'email_confirmation_requested' ORDER BY rowid`)
       .all() as any[];
-    const resend = rows.filter(row => JSON.parse(row.event_data)?.action === 'resend');
-    expect(resend).toHaveLength(1);
-    // The row says which account and which action, and no address.
-    expect(resend[0].user_id).toBe('user-1');
-    expect(resend[0].event_data).not.toContain('member@example.com');
+    expect(rows).toHaveLength(before.count);
+    for (const row of rows) {
+      expect(row.user_id).toBe('user-1');
+      expect(row.event_data).not.toContain('member@example.com');
+    }
+  });
+
+  it('writes no address in the row of a confirmation that failed', async () => {
+    insertUser({ email_verified: 0 });
+    vi.spyOn(emailService, 'sendConfirmationEmail').mockRejectedValue(
+      new Error('the provider refused member@example.com')
+    );
+
+    const response = await request('POST', `/api/auth/${PROJECT}/service/users/user-1/resend-verification`, {});
+
+    expect(response.status).toBe(500);
+    const rows = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE event_type = 'email_confirmation_requested'`)
+      .all() as any[];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      // The mail layer may quote the address it refused: the record may not.
+      expect(row.event_data).not.toContain('member@example.com');
+    }
+  });
+
+  it('deletes the account even when the row of the deletion cannot be written', async () => {
+    insertUser();
+    const original = auditService.logEvent.bind(auditService);
+    vi.spyOn(auditService, 'logEvent').mockImplementation(async (env: any, data: any) => {
+      if (data.eventType === 'user_deleted') throw new Error('the audit table is down');
+      return original(env, data);
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    // The account is gone, and the answer says so: the console is not told that the service is down.
+    expect(response.status).toBe(200);
+    expect(userRow().status).toBe('deleted');
+    expect(logged).toHaveBeenCalled();
+  });
+
+  it('deletes the account even when the row of the grant at Apple cannot be written', async () => {
+    insertUser();
+    sqlite.prepare(
+      `INSERT INTO provider_identities
+       (id, project_id, user_id, provider, provider_user_id, raw_user_data, email, email_verified, linked_at)
+       VALUES ('identity-1', ?, 'user-1', 'apple', 'apple-subject-1', NULL, 'member@example.com', 1, '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    const original = auditService.logEvent.bind(auditService);
+    vi.spyOn(auditService, 'logEvent').mockImplementation(async (env: any, data: any) => {
+      if (data.eventType === 'apple_grant_ended' || data.eventType === 'apple_grant_not_ended') {
+        throw new Error('the audit table is down');
+      }
+      return original(env, data);
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    // The deletion is not left half done: the account is gone, not half of it.
+    expect(response.status).toBe(200);
+    const row = userRow();
+    expect(row.status).toBe('deleted');
+    expect(row.email).not.toBe('member@example.com');
+    expect(row.display_name).toBeNull();
+    const identities = sqlite.prepare(`SELECT provider FROM provider_identities`).all() as any[];
+    expect(identities).toHaveLength(0);
+  });
+
+  it('leaves no name, address or connected identity behind', async () => {
+    insertUser({
+      email: 'amos@example.com',
+      display_name: 'Amos Avraham',
+      phone: '+972500001111',
+      avatar_url: 'https://cdn.invalid/amos.png',
+    });
+    // The ways in of the account: the identity of a provider and the grant at Apple.
+    sqlite.prepare(
+      `INSERT INTO provider_identities
+       (id, project_id, user_id, provider, provider_user_id, raw_user_data, email, email_verified, linked_at)
+       VALUES ('identity-1', ?, 'user-1', 'apple', 'apple-subject-amos', '{"name":"Amos Avraham"}', 'amos@example.com', 1, '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO apple_grants
+       (id, project_id, user_id, provider_sub, refresh_token, client_id, created_at, ended_at, status, detail)
+       VALUES ('grant-1', ?, 'user-1', 'apple-subject-amos', 'the-encrypted-token', 'com.example.app', '2026-01-01 00:00:00', NULL, 'open', NULL)`
+    ).run(PROJECT);
+    await insertSession('session-1', 'the-session-token');
+    // The history of the account: the attempts, the rows of the audit log and the links it was sent.
+    sqlite.prepare(
+      `INSERT INTO auth_attempts (id, project_id, attempt_type, email, ip_address, success, user_id, created_at)
+       VALUES ('attempt-1', ?, 'login', 'amos@example.com', '127.0.0.1', 0, 'user-1', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', '{"email":"amos@example.com","method":"password"}', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO one_time_tokens
+       (id, project_id, user_id, email, token_hash, token_type, expires_at, used_at, created_at, attempts)
+       VALUES ('token-1', ?, 'user-1', 'amos@example.com', 'the-hash', 'confirmation', 9999999999, NULL, 1, 0)`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO password_reset_tokens (id, user_id, project_id, email, token_hash, created_at, expires_at)
+       VALUES ('reset-1', 'user-1', ?, 'amos@example.com', 'the-hash', 1, 9999999999)`
+    ).run(PROJECT);
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    // Nothing of the account is left anywhere in the service.
+    const secrets = [
+      'amos@example.com',
+      'Amos Avraham',
+      '+972500001111',
+      'https://cdn.invalid/amos.png',
+      'apple-subject-amos',
+      'the-encrypted-token',
+    ];
+    for (const { table, value } of everyValue()) {
+      for (const secret of secrets) {
+        expect(value.includes(secret), `${table} still holds ${secret}`).toBe(false);
+      }
+    }
+
+    // The record that the account existed stays.
+    const row = userRow();
+    expect(row).toBeTruthy();
+    expect(row.status).toBe('deleted');
+    const audits = sqlite
+      .prepare(`SELECT COUNT(*) AS count FROM audit_logs WHERE user_id = 'user-1'`)
+      .get() as any;
+    expect(audits.count).toBeGreaterThan(0);
   });
   it('never answers with a password, a hash or a token', async () => {
     insertUser({ email_verified: 0 });

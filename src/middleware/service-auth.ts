@@ -25,13 +25,24 @@ export async function serviceAuthMiddleware(
     throw new AuthenticationError('No service token was given');
   }
 
+  // The secret is read once. A secret that cannot be read at all is an outage of the service
+  // for every project; an entry that cannot be read is an outage of its own project only.
   const tokens = readServiceTokens(c.env);
+  const entry = tokenOf(tokens, projectId);
 
   // A project without a token of its own is compared just the same, so that it cannot be told apart
   // from a wrong token by how long the answer takes. The empty token matches nothing, and the answer
   // says nothing about which projects have a token.
-  const expected = tokenOf(tokens, projectId) ?? '';
-  if (!(await digestMatches(token, expected))) {
+  const expected = typeof entry === 'string' ? entry : '';
+  const matches = await digestMatches(token, expected);
+
+  if (entry !== undefined && typeof entry !== 'string') {
+    // The entry of this project cannot be read, so this project cannot be served. The other
+    // projects keep working.
+    throw new ServiceUnavailableError('The service tokens could not be read');
+  }
+
+  if (!matches) {
     throw new AuthenticationError('The service token is not valid');
   }
 
@@ -41,9 +52,13 @@ export async function serviceAuthMiddleware(
 /**
  * The tokens of the service, one per project.
  *
- * @throws When the tokens are not there or cannot be read: the service cannot answer at all
+ * The entries are taken as they are: an entry that is not a token is the business of the project it
+ * belongs to, and is judged when that project is called.
+ *
+ * @throws When the secret is not there or cannot be read at all: the service cannot answer for
+ *   anybody
  */
-function readServiceTokens(env: Env): Record<string, string> {
+function readServiceTokens(env: Env): Record<string, unknown> {
   const raw = env.SERVICE_TOKENS;
 
   if (!raw || !raw.trim()) {
@@ -62,28 +77,24 @@ function readServiceTokens(env: Env): Record<string, string> {
   }
 
   // The map has no prototype of its own, so a project cannot be named after one.
-  const tokens: Record<string, string> = Object.create(null);
+  const tokens: Record<string, unknown> = Object.create(null);
   for (const [projectId, token] of Object.entries(parsed as Record<string, unknown>)) {
-    if (typeof token !== 'string' || token.length === 0) {
-      // A map whose values are not tokens cannot be read: the service cannot answer at all.
-      throw new ServiceUnavailableError('The service tokens could not be read');
-    }
     tokens[projectId] = token;
   }
   return tokens;
 }
 
 /**
- * The token of a project, looked up as an own property of the map.
+ * The entry of a project in the map of the tokens, looked up as an own property.
  *
  * The prototype of the map is not the map: a project called "constructor" or "toString" has no
- * token of its own.
+ * entry of its own.
  *
  * @param tokens - The tokens of the service, one per project
  * @param projectId - The project of the path
- * @returns The token of the project, or nothing when it has none
+ * @returns The entry of the project, or nothing when it has none
  */
-export function tokenOf(tokens: Record<string, string>, projectId: string): string | undefined {
+export function tokenOf(tokens: Record<string, unknown>, projectId: string): unknown {
   return Object.prototype.hasOwnProperty.call(tokens, projectId) ? tokens[projectId] : undefined;
 }
 

@@ -1,11 +1,12 @@
 import { drizzle } from 'drizzle-orm/d1';
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { oneTimeTokens } from '../db/schema';
-import type { Env, Project, User } from '../types';
+import type { CreateAuditLogData, Env, Project, User } from '../types';
 import { hashPassword, hashToken, verifyPassword } from '../utils/crypto';
 import { AppError, AuthenticationError, BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
 import { accountEventEmailService } from './account-event-email-service';
+import { accountScrubService } from './account-scrub-service';
 import { auditService } from './audit-service';
 import { authService } from './auth-service';
 import { emailConfirmationService } from './email-confirmation-service';
@@ -449,23 +450,17 @@ export class AccountService {
   }
 
   /**
-   * The account's one-time links go with the account.
+   * Write a row down, and never let it stop what is being done.
    *
-   * A confirmation link, a reset link and an address-change link all sit in the same table, and all of them
-   * carry the member's address. The member asked for the account to be gone, so these go too. The links are
-   * matched by the account and by the address, because an address-change link carries the new address and the
-   * account's own one-time links carry the old one.
+   * On the path of a deletion the action has already happened, or is about to: a row that cannot be
+   * written is a row that is missing, not a deletion that is undone or left half done.
    */
-  private async removeAccountTokens(env: Env, projectId: string, user: User): Promise<void> {
-    const db = drizzle(env.DB);
-    await db
-      .delete(oneTimeTokens)
-      .where(
-        and(
-          eq(oneTimeTokens.projectId, projectId),
-          or(eq(oneTimeTokens.userId, user.id), eq(oneTimeTokens.email, user.email))
-        )
-      );
+  private async recordQuietly(env: Env, data: CreateAuditLogData): Promise<void> {
+    try {
+      await auditService.logEvent(env, data);
+    } catch (error) {
+      console.error('The row of the account could not be written down:', error);
+    }
   }
 
   /**
@@ -615,12 +610,13 @@ export class AccountService {
     await authService.revokeAllUserTokens(env, project.id, user.id);
 
     // The grant at Apple ends with the account, if Apple allows it. The outcome is written down,
-    // so the record says whether the grant at Apple really ended or is still open.
+    // so the record says whether the grant at Apple really ended or is still open. A row that
+    // cannot be written does not stop the deletion: the deletion is not left half done.
     const appleIdentity = await providerIdentityService.findForUser(env, project.id, user.id, 'apple');
     if (appleIdentity) {
       const outcome = await this.endGrantAtApple(env, project.id, user.id);
       if (outcome.status === 'ended') {
-        await auditService.logEvent(env, {
+        await this.recordQuietly(env, {
           projectId: project.id,
           eventType: 'apple_grant_ended',
           eventStatus: 'success',
@@ -628,7 +624,7 @@ export class AccountService {
           eventData: { status: outcome.status, endedAt: outcome.endedAt },
         });
       } else {
-        await auditService.logEvent(env, {
+        await this.recordQuietly(env, {
           projectId: project.id,
           eventType: 'apple_grant_not_ended',
           eventStatus: 'warning',
@@ -638,14 +634,17 @@ export class AccountService {
       }
     }
 
-    // Every way in that is not a password goes with the account.
-    await providerIdentityService.removeAll(env, project.id, user.id);
-    // So do the links the account was sent: a confirmation link, a reset link, an address-change link.
-    // They carry the member's address, and the member asked for all of it to go.
-    await this.removeAccountTokens(env, project.id, user);
+    // Nothing of the account is left in any table of the service: the ways in, the links, the grant
+    // at Apple and the address in the rows of the audit log and of the attempts go. The record that
+    // the account existed stays.
+    await accountScrubService.scrubAccount(env, project, user);
+
+    // The row of the account goes too: the name, the address, the password, the phone and the avatar.
     await userService.removeIdentity(env, project.userTableName, user.id);
 
-    await auditService.logEvent(env, {
+    // The account is gone, and the record says so. A row that cannot be written does not turn a
+    // deletion that happened into an error.
+    await this.recordQuietly(env, {
       projectId: project.id,
       eventType: 'user_deleted',
       eventStatus: 'success',

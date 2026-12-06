@@ -282,8 +282,10 @@ export class UserService {
   /**
    * Remove the identity of an account and mark it deleted, keeping only the record that it existed.
    *
-   * The name, the address, the password and the connected identity all go. The address becomes a placeholder that
-   * says nothing about the member, so re-registering the same address opens an empty account.
+   * The name, the address, the password, the phone, the avatar and the connected identity all go.
+   * The address becomes a placeholder that says nothing about the member, so re-registering the
+   * same address opens an empty account. The phone goes with it: nulling it is safe for the index
+   * that holds one account per phone, and the row itself stays.
    *
    * The old `oauth_*` columns are emptied here as well: they are not written any more, but a
    * backfilled account may still carry a copy of a provider identity in them, and a deleted
@@ -306,6 +308,7 @@ export class UserService {
     await env.DB.prepare(
       `UPDATE ${safeName}
        SET email = ?, display_name = NULL, password_hash = NULL,
+           phone = NULL, avatar_url = NULL, metadata = NULL,
            oauth_provider = NULL, oauth_provider_user_id = NULL, oauth_raw_user_data = NULL,
            status = 'deleted', updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`

@@ -56,7 +56,9 @@ export class EmailConfirmationService {
       eventType: 'email_confirmation_requested',
       eventStatus: 'success',
       userId,
-      eventData: { email },
+      // The row says which account and which action. The address of a member does not stay behind
+      // in the record.
+      eventData: { action: 'confirmation_token_created' },
     });
 
     return { token, tokenId };
@@ -132,7 +134,9 @@ export class EmailConfirmationService {
       eventType: 'email_confirmed',
       eventStatus: 'success',
       userId,
-      eventData: { email },
+      // The row says which account and which action. The address of a member does not stay behind
+      // in the record.
+      eventData: { action: 'email_confirmed' },
     });
 
     return { userId, email };
