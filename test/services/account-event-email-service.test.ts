@@ -312,6 +312,18 @@ describe('AccountEventEmailService', () => {
     expect(JSON.parse(rows[1].event_data)).toEqual({ template: 'sessions_ended', attempt: 2 });
   });
 
+  it('never throws into the account flow, whatever it is given', async () => {
+    insertUser();
+
+    for (const input of [undefined, null, {}, { projectId: PROJECT_ID }] as any[]) {
+      const result = await accountEventEmailService.sendAccountEventEmail(env, input);
+      expect(result.sent, JSON.stringify(input)).toBe(false);
+      expect(result.error, JSON.stringify(input)).toBeTruthy();
+    }
+
+    expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
+  });
+
   it('never leaves the address in the record', async () => {
     insertUser();
     vi.spyOn(emailService, 'sendProjectTemplate')

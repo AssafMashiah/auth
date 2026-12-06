@@ -1,9 +1,10 @@
-import { Hono } from 'hono';
+import { Context, Hono } from 'hono';
 import type { Env, Variables } from './types';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/error-handler';
 import { authMiddleware } from './middleware/auth';
 import { adminAuthMiddleware, requireRole } from './middleware/admin-auth';
+import { serviceAuthMiddleware } from './middleware/service-auth';
 
 // Services
 import { projectService } from './services/project-service';
@@ -30,6 +31,7 @@ import {
   formatUserDetailRow,
   changeUserStatus,
   initiateAdminPasswordReset,
+  resendVerificationEmail,
 } from './services/admin-user-service';
 
 // Validation
@@ -51,11 +53,12 @@ import {
   changeEmailSchema,
   disconnectProviderSchema,
   linkGoogleSchema,
-  deleteAccountSchema
+  deleteAccountSchema,
+  serviceUserStatusSchema
 } from './utils/validation';
 import { getIpAddress, getUserAgent } from './utils/helpers';
 import { initializeDatabase } from './utils/setup';
-import { BadRequestError } from './utils/errors';
+import { BadRequestError, NotFoundError } from './utils/errors';
 import { createBootstrapToken, verifyBootstrapToken } from './utils/oauth-security';
 
 async function parseJsonBody(c: any): Promise<any> {
@@ -658,97 +661,21 @@ app.post('/api/admin/projects/:projectId/users/:userId/resend-verification', adm
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
 
-  const ipAddress = getIpAddress(c.req.raw);
-  const userAgent = getUserAgent(c.req.raw);
+  // The same function backs the service's route, so the two behave the same way: the address is held
+  // to the same limit, and a confirmed address is refused the same way.
+  const outcome = await resendVerificationEmail(c.env, projectId, userId, {
+    ipAddress: getIpAddress(c.req.raw),
+    userAgent: getUserAgent(c.req.raw),
+  });
 
-  try {
-    // Get project
-    const project = await projectService.getProject(c.env, projectId);
-    if (!project) {
-      return c.json({ success: false, error: 'Project not found' }, 404 as any);
-    }
-
-    // Get user
-    const user = await userService.getUserById(c.env, project.userTableName, userId);
-    if (!user) {
-      return c.json({ success: false, error: 'User not found' }, 404 as any);
-    }
-
-    // Check rate limiting for email resend. The rule is about one address, so the address of the
-    // member is what is held to it.
-    await rateLimitService.checkRateLimit(c.env, projectId, 'register', ipAddress, user.email);
-
-    // Check if email is already verified
-    if (user.emailVerified) {
-      return c.json({ success: false, error: 'Email is already verified' }, 400 as any);
-    }
-
-    // Create new confirmation token
-    const { token } = await emailConfirmationService.createConfirmationToken(
-      c.env,
-      projectId,
-      userId,
-      user.email
-    );
-
-    // Generate confirmation URL - prioritize project.siteUrl over env variable
-    const baseUrl = project.siteUrl || c.env.EMAIL_CONFIRMATION_BASE_URL;
-    if (!baseUrl) {
-      throw new Error('No siteUrl configured for project and no EMAIL_CONFIRMATION_BASE_URL env variable set');
-    }
-    const confirmationUrl = `${baseUrl}/confirm-email?token=${token}`;
-
-    // Send confirmation email
-    await emailService.sendConfirmationEmail(
-      c.env,
-      user.email,
-      project.name,
-      confirmationUrl,
-      projectId
-    );
-
-    // Record successful attempt
-    await rateLimitService.recordAttempt(
-      c.env,
-      projectId,
-      'register',
-      ipAddress,
-      userId,
-      true,
-      userId
-    );
-
-    // Log audit event
-    await auditService.logEvent(c.env, {
-      projectId,
-      eventType: 'email_confirmation_requested',
-      eventStatus: 'success',
-      userId,
-      ipAddress,
-      userAgent,
-      eventData: { email: user.email, action: 'resend' },
-    });
-
-    console.log('Verification email resent to:', user.email);
-
-    return c.json({
-      success: true,
-      message: 'Verification email sent successfully',
-    });
-  } catch (error: any) {
-    // Log audit event for failure
-    await auditService.logEvent(c.env, {
-      projectId,
-      eventType: 'email_confirmation_requested',
-      eventStatus: 'failure',
-      userId,
-      ipAddress,
-      userAgent,
-      eventData: { action: 'resend', error: error.message },
-    });
-
-    throw error;
+  if (!outcome.sent) {
+    return c.json({ success: false, error: 'Email is already verified' }, 400 as any);
   }
+
+  return c.json({
+    success: true,
+    message: 'Verification email sent successfully',
+  });
 });
 
 // ============================================================
@@ -1331,6 +1258,196 @@ app.delete('/api/auth/:projectId/account', authMiddleware, async (c) => {
   await accountService.deleteAccount(c.env, project, user, data);
 
   return c.json({ success: true, message: 'The account is deleted' });
+});
+
+
+// ============================================================
+// SERVICE ACCOUNT ROUTES
+//
+// The admin console acts on one member account through the API service. It holds a token of the
+// project instead of the browser's session, so it never signs in as the member. The token belongs to
+// the project in the path, so a token of another project never reaches these accounts.
+// ============================================================
+
+/**
+ * The account the service acts on: the project of the path, and the account in it.
+ *
+ * A project that is not there, an account that is not there and an account that was deleted are the
+ * same answer: there is nothing to act on.
+ */
+async function serviceAccount(env: Env, projectId: string, userId: string) {
+  const project = await projectService.getProject(env, projectId);
+  if (!project) {
+    throw new NotFoundError('Project not found');
+  }
+
+  const user = await userService.getUserById(env, project.userTableName, userId);
+  if (!user) {
+    throw new NotFoundError('User not found');
+  }
+
+  return { project, user };
+}
+
+/**
+ * The record of one service action: who acted, on which account of which project, and why.
+ *
+ * The token, the hash and the password never come near it.
+ */
+async function recordServiceAction(
+  c: Context<{ Bindings: Env; Variables: Variables }>,
+  input: {
+    action: string;
+    projectId: string;
+    userId: string;
+    reason?: string;
+    eventStatus?: 'success' | 'failure';
+  }
+) {
+  await auditService.logEvent(c.env, {
+    projectId: input.projectId,
+    eventType: 'admin_action',
+    eventStatus: input.eventStatus ?? 'success',
+    userId: input.userId,
+    ipAddress: getIpAddress(c.req.raw),
+    userAgent: getUserAgent(c.req.raw),
+    eventData: {
+      action: input.action,
+      actor: 'service',
+      projectId: input.projectId,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+    },
+  });
+}
+
+/**
+ * One service action on one account.
+ *
+ * The action is recorded once, whether it went through or was refused: the row says who acted, on
+ * which account of which project, and why. A refusal is a failure of the action, not an outage of the
+ * service.
+ */
+async function withServiceRecord<T>(
+  c: Context<{ Bindings: Env; Variables: Variables }>,
+  input: { action: string; projectId: string; userId: string; reason?: string },
+  work: () => Promise<T>
+): Promise<T> {
+  try {
+    const result = await work();
+    await recordServiceAction(c, { ...input, eventStatus: 'success' });
+    return result;
+  } catch (error) {
+    await recordServiceAction(c, { ...input, eventStatus: 'failure' });
+    throw error;
+  }
+}
+
+// Suspend or restore one account of the project.
+app.patch('/api/auth/:projectId/service/users/:userId/status', serviceAuthMiddleware, async (c) => {
+  const projectId = c.req.param('projectId');
+  const userId = c.req.param('userId');
+
+  try {
+    const body = await parseJsonBody(c);
+    // The console sends the reason as it is: an empty reason is a reason, and it is never a refusal.
+    const data = validate(serviceUserStatusSchema, body);
+
+    const { project } = await serviceAccount(c.env, projectId, userId);
+
+    // The change writes the record of the action itself: it says where the account came from and
+    // where it went.
+    const row = await changeUserStatus(
+      c.env,
+      projectId,
+      project.userTableName,
+      userId,
+      { status: data.status, reason: data.reason },
+      {
+        actor: 'service',
+        ipAddress: getIpAddress(c.req.raw),
+        userAgent: getUserAgent(c.req.raw),
+      }
+    );
+
+    return c.json({
+      success: true,
+      data: { userId: row.id, status: row.status, reason: data.reason },
+    });
+  } catch (error) {
+    // The call was refused: the record says so, and says nothing about the token.
+    await recordServiceAction(c, {
+      action: 'user_status_changed',
+      projectId,
+      userId,
+      eventStatus: 'failure',
+    });
+    throw error;
+  }
+});
+
+// End every session of one account of the project.
+app.post('/api/auth/:projectId/service/users/:userId/sessions/end-all', serviceAuthMiddleware, async (c) => {
+  const projectId = c.req.param('projectId');
+  const userId = c.req.param('userId');
+
+  const result = await withServiceRecord(
+    c,
+    { action: 'sessions_ended', projectId, userId },
+    async () => {
+      const { project, user } = await serviceAccount(c.env, projectId, userId);
+      return accountService.endAllSessions(c.env, project, user, { actor: 'service' });
+    }
+  );
+
+  return c.json({
+    success: true,
+    data: { userId, sessionsEnded: result.ended, notified: result.notified },
+  });
+});
+
+// Send the confirmation message again, to one account of the project.
+app.post('/api/auth/:projectId/service/users/:userId/resend-verification', serviceAuthMiddleware, async (c) => {
+  const projectId = c.req.param('projectId');
+  const userId = c.req.param('userId');
+
+  const outcome = await withServiceRecord(
+    c,
+    { action: 'verification_resent', projectId, userId },
+    async () => {
+      const sent = await resendVerificationEmail(c.env, projectId, userId, {
+        ipAddress: getIpAddress(c.req.raw),
+        userAgent: getUserAgent(c.req.raw),
+      });
+      if (!sent.sent) {
+        // The address is confirmed already: there is nothing to confirm again.
+        throw new BadRequestError('Email is already verified');
+      }
+      return sent;
+    }
+  );
+
+  return c.json({
+    success: true,
+    data: { userId: outcome.userId, sent: true },
+  });
+});
+
+// Delete one account of the project: the account and its records go, and the record that it existed
+// stays without the name, the address and the connected identity.
+app.delete('/api/auth/:projectId/service/users/:userId', serviceAuthMiddleware, async (c) => {
+  const projectId = c.req.param('projectId');
+  const userId = c.req.param('userId');
+
+  await withServiceRecord(c, { action: 'account_deleted', projectId, userId }, async () => {
+    const { project, user } = await serviceAccount(c.env, projectId, userId);
+    // The account is told before its rows go, and the identity goes with them.
+    await accountService.removeAccount(c.env, project, user, 'service');
+  });
+
+  return c.json({
+    success: true,
+    data: { userId, deleted: true },
+  });
 });
 
 // Refresh token

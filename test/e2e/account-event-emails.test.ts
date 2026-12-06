@@ -203,11 +203,35 @@ describe('The account event notices', () => {
 
   it('tells the account that every session ended', async () => {
     insertUser();
+    await insertSession('session-1', 'the-session-token');
 
     const response = await request('POST', '/api/auth/calisthenics_care/account/sessions/end-all');
 
     expect(response.status).toBe(200);
     expect(notices()).toEqual([{ to: 'member@example.com', template: 'sessions_ended' }]);
+  });
+
+  it('says nothing when the account was not signed in', async () => {
+    insertUser();
+
+    const response = await request('POST', '/api/auth/calisthenics_care/account/sessions/end-all');
+
+    expect(response.status).toBe(200);
+    // There was no device to sign out, so there is nothing to tell about.
+    expect(notices()).toEqual([]);
+    // The record still says what happened.
+    const rows = sqlite
+      .prepare(`SELECT event_status, event_data FROM audit_logs
+                 WHERE event_type = 'user_logout' ORDER BY rowid`)
+      .all() as any[];
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0].event_data)).toEqual({
+      actor: 'member',
+      ended: 0,
+      signedInBefore: 0,
+      signedInAfter: 0,
+      notified: false,
+    });
   });
 
   it('tells the account that the account was deleted, before the rows go', async () => {

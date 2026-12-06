@@ -63,6 +63,23 @@ export interface DeleteAccountInput {
   password?: string;
 }
 
+/**
+ * What happened when every session of an account ended.
+ *
+ * The shape is the one the password path uses, so the two say the same thing: how many sessions the
+ * account had, how many are left, and whether the account was told. The record of the action holds it.
+ */
+export interface EndAllSessionsResult {
+  /** How many live sessions were signed in before and are ended now. */
+  ended: number;
+  /** How many sessions the account had before. */
+  signedInBefore: number;
+  /** How many sessions the account has now. */
+  signedInAfter: number;
+  /** True when the account was told that every device was signed out. */
+  notified: boolean;
+}
+
 const EMAIL_CHANGE_TOKEN_TYPE = 'email_change' as const;
 const EMAIL_CHANGE_TTL_SECONDS = 86400; // 24 hours
 const PROVIDERS: WayInType[] = ['google', 'apple'];
@@ -505,22 +522,56 @@ export class AccountService {
    * End every session of the account, including the one the request came from, and tell the account about it.
    *
    * Ending one session is not this event; this is the one where every session goes.
+   *
+   * The account is told only when it was signed in. The notice says the devices were signed out, and an
+   * account that was not signed in has no device to sign out: this is the rule the password path uses.
+   * The record says what happened either way.
    */
-  async endAllSessions(env: Env, project: Project, user: User): Promise<void> {
+  async endAllSessions(
+    env: Env,
+    project: Project,
+    user: User,
+    options: { actor?: 'member' | 'service' } = {}
+  ): Promise<EndAllSessionsResult> {
+    const actor = options.actor ?? 'member';
+
+    const sessionsBefore = await authService.listSessions(env, project.id, user.id);
     await authService.revokeAllUserTokens(env, project.id, user.id);
+    const sessionsAfter = await authService.listSessions(env, project.id, user.id);
+
+    const signedInBefore = sessionsBefore.length;
+    const signedInAfter = sessionsAfter.length;
+    const ended = signedInBefore;
+    // The rule of the password path: at least one live session existed and none survived.
+    const notified = signedInBefore > 0 && signedInAfter === 0;
+
+    await auditService.logEvent(env, {
+      projectId: project.id,
+      eventType: 'user_logout',
+      eventStatus: 'success',
+      userId: user.id,
+      eventData: { actor, ended, signedInBefore, signedInAfter, notified },
+    });
 
     // The account is told that every device was signed out. A notice that fails does not fail the sign-out.
-    await accountEventEmailService.sendAccountEventEmail(env, {
-      projectId: project.id,
-      userId: user.id,
-      to: user.email,
-      template: 'sessions_ended',
-    });
+    if (notified) {
+      await accountEventEmailService.sendAccountEventEmail(env, {
+        projectId: project.id,
+        userId: user.id,
+        to: user.email,
+        template: 'sessions_ended',
+      });
+    }
+
+    return { ended, signedInBefore, signedInAfter, notified };
   }
 
   /**
    * Delete the account: every session ends and the identity goes, and a record that the account existed stays
    * without the name, the address, the password or the connected identity.
+   *
+   * The member proves it is them with their password. The service, which acts with a token of its own,
+   * goes straight to the deletion itself.
    */
   async deleteAccount(
     env: Env,
@@ -538,6 +589,21 @@ export class AccountService {
       }
     }
 
+    await this.removeAccount(env, project, user, 'member');
+  }
+
+  /**
+   * The deletion itself: every session ends and the identity goes, and a record that the account existed
+   * stays without the name, the address, the password or the connected identity.
+   *
+   * @param actor - Who asked for the deletion: the member, or the service
+   */
+  async removeAccount(
+    env: Env,
+    project: Project,
+    user: User,
+    actor: 'member' | 'service'
+  ): Promise<void> {
     // The account is told before anything of it goes: the address is still there to tell.
     await accountEventEmailService.sendAccountEventEmail(env, {
       projectId: project.id,
@@ -584,7 +650,7 @@ export class AccountService {
       eventType: 'user_deleted',
       eventStatus: 'success',
       userId: user.id,
-      eventData: { by: 'member' },
+      eventData: { by: actor },
     });
   }
 }

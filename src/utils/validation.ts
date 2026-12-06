@@ -287,3 +287,14 @@ export const deleteAccountSchema = z.object({
   /** The password, when the account has one. */
   password: z.string().min(1).max(200).optional(),
 });
+
+/**
+ * The status of an account, as the console asks for it.
+ *
+ * The reason is the words of the owner. An empty reason is a reason: the console sends one when the
+ * box is left blank, and it is recorded as it is and never refused.
+ */
+export const serviceUserStatusSchema = z.object({
+  status: z.enum(['active', 'suspended']),
+  reason: z.string(),
+});

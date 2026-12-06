@@ -69,10 +69,18 @@ export class AccountEventEmailService {
   ): Promise<AccountEventEmailResult> {
     let attempts = 0;
     try {
+      // A call that carries nothing to send is refused here, before anything is dereferenced: the
+      // account flow never learns about it.
+      if (!input || typeof input !== 'object') {
+        const reason = 'The notice has no account to go to';
+        await this.record(env, input, 'failure', { template: null, reason });
+        return { sent: false, attempts: 0, error: reason };
+      }
+
       const refusal = await this.refusal(env, input);
       if (refusal) {
         // The member was not told. That is written down, so it is not quiet.
-        await this.record(env, input, 'warning', { template: input.template, reason: refusal });
+        await this.record(env, input, 'warning', { template: this.templateOf(input), reason: refusal });
         return { sent: false, attempts: 0, error: refusal };
       }
 
@@ -104,7 +112,7 @@ export class AccountEventEmailService {
     } catch (error) {
       // The guard itself broke: the notice was not sent, and the record says so. The account flow carries on.
       const reason = this.say(error);
-      await this.record(env, input, 'failure', { template: input.template, reason });
+      await this.record(env, input, 'failure', { template: this.templateOf(input), reason });
       return { sent: false, attempts, error: reason };
     }
   }
@@ -138,21 +146,32 @@ export class AccountEventEmailService {
   }
 
   /**
+   * The notice that was asked for, or nothing when the call carried none.
+   *
+   * The record holds the template and what happened, never the address. A call that carried no template
+   * at all must not throw while the failure is being written down.
+   */
+  private templateOf(input: AccountEventEmailInput | null | undefined): string | null {
+    const template = input?.template;
+    return typeof template === 'string' ? template : null;
+  }
+
+  /**
    * Write one line down: a try, a refusal or a broken guard. The record holds the template and what happened,
    * never the address.
    */
   private async record(
     env: Env,
-    input: AccountEventEmailInput,
+    input: AccountEventEmailInput | null | undefined,
     eventStatus: 'success' | 'failure' | 'warning',
     eventData: Record<string, any>
   ): Promise<void> {
     try {
       await auditService.logEvent(env, {
-        projectId: input.projectId,
+        projectId: input?.projectId ?? '',
         eventType: 'account_event_email',
         eventStatus,
-        userId: input.userId,
+        userId: input?.userId ?? '',
         eventData,
       });
     } catch (auditError) {
