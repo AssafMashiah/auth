@@ -380,6 +380,30 @@ describe('Account routes', () => {
     expect(row.revoked).toBe(1);
   });
 
+  it('ends every session even when the row of the sign-out cannot be written', async () => {
+    insertUser();
+    token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+    sqlite.prepare(
+      `INSERT INTO refresh_tokens (id, project_id, user_id, token_hash, expires_at, revoked)
+       VALUES ('session-1', 'calisthenics_care', 'user-1', 'hash-1', ?, 0)`
+    ).run(new Date(Date.now() + 86400000).toISOString());
+    const original = auditService.logEvent.bind(auditService);
+    vi.spyOn(auditService, 'logEvent').mockImplementation(async (env: any, data: any) => {
+      if (data.eventType === 'user_logout') throw new Error('the audit table is down');
+      return original(env, data);
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request('POST', '/api/auth/calisthenics_care/account/sessions/end-all');
+
+    // The sessions are ended, and the answer says so: a row that cannot be written does not turn a
+    // sign-out that happened into an error.
+    expect(response.status).toBe(200);
+    const row = sqlite.prepare(`SELECT revoked FROM refresh_tokens WHERE id = 'session-1'`).get() as any;
+    expect(row.revoked).toBe(1);
+    expect(logged).toHaveBeenCalled();
+  });
+
   it('asks for a new address and applies it when the link is used', async () => {
     insertUser();
     token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');

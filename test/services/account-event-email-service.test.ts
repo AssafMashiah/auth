@@ -325,6 +325,33 @@ describe('AccountEventEmailService', () => {
     expect(emailService.sendProjectTemplate).not.toHaveBeenCalled();
   });
 
+  it('never throws into the account flow when the failure has no words of its own', async () => {
+    insertUser();
+
+    // A failure is not always an Error: it may be a value with no primitive conversion of its own,
+    // or a Symbol. Asking such a value for its words throws, and a failure that throws while it is
+    // written down takes the tries that were never made with it.
+    for (const failure of [Object.create(null), Symbol('the mail layer refused')]) {
+      vi.spyOn(emailService, 'sendProjectTemplate').mockRejectedValue(failure);
+
+      const result = await accountEventEmailService.sendAccountEventEmail(env, {
+        projectId: PROJECT_ID,
+        userId: 'user-1',
+        to: 'member@example.com',
+        template: 'sessions_ended',
+      });
+
+      expect(result.sent).toBe(false);
+      expect(result.attempts).toBe(3);
+      expect(typeof result.error).toBe('string');
+    }
+
+    // Every try is written down: the failure of the mail is not lost.
+    const rows = auditRows();
+    expect(rows).toHaveLength(6);
+    expect(rows.every(row => row.event_status === 'failure')).toBe(true);
+  });
+
   it('writes the failure of a malformed call without a project', async () => {
     const log = vi.spyOn(auditService, 'logEvent');
 

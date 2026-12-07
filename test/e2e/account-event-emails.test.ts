@@ -201,6 +201,34 @@ describe('The account event notices', () => {
     ]);
   });
 
+  it('says nothing to an old address that was never confirmed, and writes the refusal down', async () => {
+    // The address of the account was never confirmed: it is not the address of the account, and a
+    // notice to it would tell a stranger that the account moved.
+    insertUser({ email_verified: 0 });
+    await insertToken('email_change', 'the-change-token', 'new@example.com', {
+      previousEmail: 'member@example.com',
+    });
+
+    const response = await request(
+      'GET', '/api/auth/calisthenics_care/account/email/confirm?token=the-change-token', undefined, false
+    );
+
+    expect(response.status).toBe(200);
+    // The new address is the sign-in name now, and it is told.
+    expect(notices()).toEqual([{ to: 'new@example.com', template: 'address_changed' }]);
+
+    // The old address was not told, and the record says that it was not: the notice to the
+    // new address went out and is written down, and the refusal to the old address is written
+    // down as well.
+    const rows = auditRows();
+    expect(rows).toHaveLength(2);
+    expect(rows[0].event_status).toBe('success');
+    expect(rows[1].event_status).toBe('warning');
+    expect(JSON.parse(rows[1].event_data)).toEqual({
+      template: 'address_changed', reason: expect.stringContaining('confirmed'),
+    });
+  });
+
   it('tells the account that every session ended', async () => {
     insertUser();
     await insertSession('session-1', 'the-session-token');

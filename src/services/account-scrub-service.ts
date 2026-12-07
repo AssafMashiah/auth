@@ -119,6 +119,13 @@ export interface ScrubReport {
   waysIn: number;
   /** How many links the account was sent went. */
   links: number;
+  /**
+   * True when the address of the account is still in a row the scrub looked at.
+   *
+   * A scrub that did not find the address is not a scrub that was done: the row may still hold the
+   * address of the account, and the record of the deletion must say so.
+   */
+  addressLeftBehind: boolean;
 }
 
 /**
@@ -263,21 +270,35 @@ export class AccountScrubService {
     let auditRows = 0;
 
     const seen = new Set<string>();
+    // The address of the account that is still in a row the scrub looked at: a scrub that did not
+    // find the address is not a scrub that was done.
+    let addressLeftBehind = false;
+
     for (const row of [...rows, ...others]) {
       if (seen.has(row.id)) continue;
       seen.add(row.id);
       const parsed = this.parse(row.eventData);
-      if (parsed === undefined) continue;
+      // The text that is left in the row: the row as it is when the scrub does not touch it.
+      let left = row.eventData ?? '';
       // The rows of another account are not ours: the scrub may never touch them, whatever they
       // hold.
-      if (row.userId !== null && row.userId !== user.id) continue;
+      const ofAnotherAccount = row.userId !== null && row.userId !== user.id;
       // The rows of the account are written down again: the name of the account may be in them.
       // The rows that were not written under it are only touched when they hold the address.
-      if (row.userId !== user.id && !this.holdsAddress(parsed, addresses)) continue;
-      const scrubbed = JSON.stringify(this.scrubValue(parsed, identity, addresses));
-      if (scrubbed === row.eventData) continue;
-      statements.push(db.update(auditLogs).set({ eventData: scrubbed }).where(eq(auditLogs.id, row.id)));
-      auditRows += 1;
+      const mayBeTouched = !ofAnotherAccount
+        && (row.userId === user.id || this.holdsAddress(parsed, addresses));
+      if (parsed !== undefined && mayBeTouched) {
+        const scrubbed = JSON.stringify(this.scrubValue(parsed, identity, addresses));
+        if (scrubbed !== row.eventData) {
+          statements.push(db.update(auditLogs).set({ eventData: scrubbed }).where(eq(auditLogs.id, row.id)));
+          auditRows += 1;
+          left = scrubbed;
+        }
+      }
+      // The address of the account that is still in the row. The row is only looked at here, and
+      // a row the scrub did not touch is looked at as well: the scrub takes whole addresses out,
+      // and an address it does not find is left alone on purpose.
+      if (this.holdsTheAddress(left, addresses)) addressLeftBehind = true;
     }
 
     // The attempts keep the fact that they happened, and lose the address.
@@ -358,20 +379,31 @@ export class AccountScrubService {
 
       // The attempts keep the fact that they happened, and lose the address.
       for (const row of unattributedAttempts) {
-        if (!this.matchesAddress(row.email, addresses)) continue;
-        statements.push(
-          db.update(authAttempts).set({ email: null }).where(eq(authAttempts.id, row.id))
-        );
+        if (this.matchesAddress(row.email, addresses)) {
+          statements.push(
+            db.update(authAttempts).set({ email: null }).where(eq(authAttempts.id, row.id))
+          );
+          continue;
+        }
+        // The attempt of another address keeps its address, and the address of the account may be
+        // inside it: the scrub did not find it.
+        if (this.holdsTheAddress(row.email ?? '', addresses)) addressLeftBehind = true;
       }
 
       // The links of the address go whole: the payload of a link is not rewritten, the row goes.
       for (const row of unattributedLinks) {
-        if (!this.matchesAddress(row.email, addresses)) continue;
-        statements.push(db.delete(oneTimeTokens).where(eq(oneTimeTokens.id, row.id)));
+        if (this.matchesAddress(row.email, addresses)) {
+          statements.push(db.delete(oneTimeTokens).where(eq(oneTimeTokens.id, row.id)));
+          continue;
+        }
+        if (this.holdsTheAddress(row.email ?? '', addresses)) addressLeftBehind = true;
       }
       for (const row of unattributedResets) {
-        if (!this.matchesAddress(row.email, addresses)) continue;
-        statements.push(db.delete(passwordResetTokens).where(eq(passwordResetTokens.id, row.id)));
+        if (this.matchesAddress(row.email, addresses)) {
+          statements.push(db.delete(passwordResetTokens).where(eq(passwordResetTokens.id, row.id)));
+          continue;
+        }
+        if (this.holdsTheAddress(row.email ?? '', addresses)) addressLeftBehind = true;
       }
     }
 
@@ -385,6 +417,7 @@ export class AccountScrubService {
       appleGrants: grants.length,
       waysIn: waysIn.length,
       links: links.length + resets.length,
+      addressLeftBehind,
     };
   }
 
@@ -410,6 +443,21 @@ export class AccountScrubService {
   private matchesAddress(email: string | null, addresses: Set<string>): boolean {
     if (!email) return false;
     return addresses.has(email.trim().toLowerCase());
+  }
+
+  /**
+   * Whether a text still holds one of the addresses of the account.
+   *
+   * The words are folded the way a language folds them, so the address is found in any case. The
+   * address is looked for as it is written in the text and not as a whole token: the address of the
+   * account may be inside a longer token, and that is exactly what the scrub may have missed.
+   */
+  private holdsTheAddress(text: string, addresses: Set<string>): boolean {
+    const lower = text.toLowerCase();
+    for (const address of addresses) {
+      if (lower.includes(address)) return true;
+    }
+    return false;
   }
 
   /**

@@ -1,5 +1,5 @@
 import type { AccountEventTemplateType, Env } from '../types';
-import { withoutAddresses } from '../utils/helpers';
+import { describeFailure, withoutAddresses } from '../utils/helpers';
 import { auditService } from './audit-service';
 import { emailService } from './email-service';
 import { projectService } from './project-service';
@@ -33,6 +33,14 @@ export interface AccountEventEmailInput {
   template: AccountEventTemplateType;
   /** What the notice says; the four notices need none. */
   data?: Record<string, string>;
+  /**
+   * Whether the address the notice goes to was confirmed, when it is not the address the account
+   * has now.
+   *
+   * The flag of the account answers for the address the account has now. The notice to an address
+   * the account has left is another question, and the caller is the one that answers it.
+   */
+  addressConfirmed?: boolean;
 }
 
 export interface AccountEventEmailResult {
@@ -141,7 +149,14 @@ export class AccountEventEmailService {
     // A gone account is not there any more: the service does not tell it apart from one that never was.
     const user = await userService.getUserById(env, project.userTableName, input.userId);
     if (!user) return 'The account is gone, or it was never there';
-    if (!user.emailVerified) return 'The address of the account is not confirmed';
+
+    // The notice may go to an address the account has left: the flag of the account does not
+    // answer for that address, and the caller does.
+    if (input.addressConfirmed !== undefined) {
+      if (!input.addressConfirmed) return 'The address the notice goes to is not confirmed';
+    } else if (!user.emailVerified) {
+      return 'The address of the account is not confirmed';
+    }
 
     return null;
   }
@@ -185,10 +200,14 @@ export class AccountEventEmailService {
 
   /**
    * The words of a failure, without the address: the record never keeps an address.
+   *
+   * The words are taken the way the service takes them everywhere else, so a failure that has no
+   * primitive conversion of its own cannot throw while it is written down: a failure that throws
+   * takes the tries that were never made with it, and may leave the account flow with an
+   * exception it did not expect.
    */
   private say(error: unknown): string {
-    const message = error instanceof Error ? error.message : String(error);
-    return withoutAddresses(message);
+    return withoutAddresses(describeFailure(error));
   }
 }
 

@@ -314,6 +314,12 @@ export class AccountService {
     const project = await projectService.getProject(env, projectId);
     if (!project) throw new NotFoundError('Project not found');
 
+    // The state of the account before the change: the address it had was confirmed in its own
+    // time, and the notice to that address depends on it. The flag of the account is true from
+    // now on, so it cannot answer for the address that is left.
+    const before = await userService.getUserById(env, project.userTableName, record.userId as string);
+    const previousAddressWasConfirmed = !!before?.emailVerified;
+
     await userService.updateUser(env, project.userTableName, record.userId as string, {
       email: record.email,
       emailVerified: true,
@@ -339,11 +345,14 @@ export class AccountService {
       to: record.email,
       template: 'address_changed',
     });
+    // The old address is told only when it was confirmed: an address nobody confirmed is not the
+    // address of the account, and a notice to it would tell a stranger that the account moved.
     await accountEventEmailService.sendAccountEventEmail(env, {
       projectId,
       userId: record.userId as string,
       to: previousEmail,
       template: 'address_changed',
+      addressConfirmed: previousAddressWasConfirmed,
     });
 
     return { email: record.email, previousEmail };
@@ -540,7 +549,10 @@ export class AccountService {
     // The rule of the password path: at least one live session existed and none survived.
     const notified = signedInBefore > 0 && signedInAfter === 0;
 
-    await auditService.logEvent(env, {
+    // The row is written down, and a row that cannot be written does not undo the sign-out that
+    // already happened: the sessions are gone, and the answer must not become an error because of
+    // a row.
+    await this.recordQuietly(env, {
       projectId: project.id,
       eventType: 'user_logout',
       eventStatus: 'success',
@@ -647,7 +659,14 @@ export class AccountService {
     // is already gone. The failure is written down, so it is never quiet.
     let scrubComplete = true;
     try {
-      await accountScrubService.scrubAccount(env, project, user);
+      const report = await accountScrubService.scrubAccount(env, project, user);
+      // A scrub that did not find the address of the account is not a scrub that was done: the
+      // address may still be in a row of the service. The row is not written again here; the
+      // record of the deletion says that the scrub did not complete.
+      if (report.addressLeftBehind) {
+        scrubComplete = false;
+        console.error('The account was deleted, but its address is still in a row of the service:');
+      }
     } catch (error) {
       scrubComplete = false;
       console.error('The account was deleted, but its rows were not all scrubbed:', error);

@@ -1083,4 +1083,147 @@ describe('The service acts on one account', () => {
       expect(body).not.toMatch(/passwordHash|password_hash|tokenHash|token_hash/i);
     }
   });
+
+  it('says the scrub did not complete when the address of the account is still inside a row of the account', async () => {
+    insertUser();
+    // The address of the account is inside a longer address, in the free text of a row of the
+    // account. The matcher takes whole addresses out, and a longer token is another address: the
+    // address of the account stays in the row.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ error: 'the mail layer refused member@example.com2 for you' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    // The account is gone, and the answer says so.
+    expect(response.status).toBe(200);
+    const row = userRow();
+    expect(row.status).toBe('deleted');
+    expect(row.email).not.toContain('member@example.com');
+
+    // The record says the scrub did not complete: the address of the account is still in the row,
+    // and a scrub that did not find the address is not a scrub that was done.
+    const deleted = sqlite
+      .prepare(`SELECT event_status, event_data FROM audit_logs WHERE event_type = 'user_deleted'`)
+      .get() as any;
+    expect(deleted.event_status).toBe('warning');
+    expect(JSON.parse(deleted.event_data).scrub).toBe('incomplete');
+  });
+
+  it('says the scrub did not complete when the address of the account is only inside another address', async () => {
+    insertUser();
+    // The service wrote an address down that only holds the address of the account inside it.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-unattributed', ?, 'password_reset_requested', 'failure', NULL, ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: 'xmember@example.com', error: 'the mail layer refused' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    // The row of the other address is not mangled: it is another address.
+    const row = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-unattributed'`)
+      .get() as any;
+    expect(row.event_data).toBe('{"email":"xmember@example.com","error":"the mail layer refused"}');
+
+    // The record says the scrub did not complete. This warning is a false one: the address of the
+    // account is only inside another address, and nothing of the account is really left. A
+    // warning that was not needed is the safe direction; a success that is not true is not.
+    const deleted = sqlite
+      .prepare(`SELECT event_status, event_data FROM audit_logs WHERE event_type = 'user_deleted'`)
+      .get() as any;
+    expect(deleted.event_status).toBe('warning');
+    expect(JSON.parse(deleted.event_data).scrub).toBe('incomplete');
+  });
+
+  it('says the scrub did not complete when the address of the account is one the rule of the service does not accept', async () => {
+    // The route of the console that makes an account writes an address without asking the rule of
+    // the service, so an account may hold an address the matcher does not know: the matcher asks
+    // the rule of the service what an address is, and the rule does not accept this one.
+    insertUser({ email: 'a@b_c.com' });
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ error: 'the mail layer refused a@b_c.com for you' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    const deleted = sqlite
+      .prepare(`SELECT event_status, event_data FROM audit_logs WHERE event_type = 'user_deleted'`)
+      .get() as any;
+    expect(deleted.event_status).toBe('warning');
+    expect(JSON.parse(deleted.event_data).scrub).toBe('incomplete');
+  });
+
+  it('takes the whole address out of a row of the account and records the scrub as done', async () => {
+    insertUser();
+    // The row of the account holds a longer address in the field of the address. An address is
+    // taken out whole, so the longer token goes with it, and nothing of the account is left in the
+    // row: the record of the deletion says the scrub was done.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: 'member@example.com2', method: 'password' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    const row = sqlite.prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-1'`).get() as any;
+    expect(row.event_data).not.toContain('member@example.com');
+
+    const deleted = sqlite
+      .prepare(`SELECT event_status, event_data FROM audit_logs WHERE event_type = 'user_deleted'`)
+      .get() as any;
+    expect(deleted.event_status).toBe('success');
+    expect(JSON.parse(deleted.event_data).scrub).toBeUndefined();
+  });
+
+  it('records the deletion as done when nothing of the address is left', async () => {
+    insertUser();
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: 'member@example.com', method: 'password' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    // The address of the account is gone from the row.
+    const row = sqlite.prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-1'`).get() as any;
+    expect(row.event_data).not.toContain('member@example.com');
+
+    // Nothing of the account is left, so the record says the scrub was done.
+    const deleted = sqlite
+      .prepare(`SELECT event_status, event_data FROM audit_logs WHERE event_type = 'user_deleted'`)
+      .get() as any;
+    expect(deleted.event_status).toBe('success');
+    expect(JSON.parse(deleted.event_data).scrub).toBeUndefined();
+  });
+
+  it('ends every session even when the row of the sign-out cannot be written', async () => {
+    insertUser();
+    await insertSession('session-1', 'the-session-token');
+    const original = auditService.logEvent.bind(auditService);
+    vi.spyOn(auditService, 'logEvent').mockImplementation(async (env: any, data: any) => {
+      if (data.eventType === 'user_logout') throw new Error('the audit table is down');
+      return original(env, data);
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request('POST', `/api/auth/${PROJECT}/service/users/user-1/sessions/end-all`, {});
+
+    // The sessions are ended, and the answer says so: a row that cannot be written does not turn a
+    // sign-out that happened into an error.
+    expect(response.status).toBe(200);
+    const row = sqlite.prepare(`SELECT revoked FROM refresh_tokens WHERE id = 'session-1'`).get() as any;
+    expect(row.revoked).toBe(1);
+    expect(logged).toHaveBeenCalled();
+  });
 });
