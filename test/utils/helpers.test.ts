@@ -12,6 +12,7 @@ import {
   maskSensitiveData,
   formatBytes,
   randomHex,
+  describeFailure,
 } from '../../src/utils/helpers';
 
 describe('generateProjectIdFromName', () => {
@@ -462,5 +463,27 @@ describe('randomHex', () => {
     const hex1 = randomHex(16);
     const hex2 = randomHex(16);
     expect(hex1).not.toBe(hex2);
+  });
+});
+
+describe('describeFailure', () => {
+  it('takes the message of an Error', () => {
+    expect(describeFailure(new Error('the mail layer refused'))).toBe('the mail layer refused');
+  });
+
+  it('takes the words of a failure that is already words', () => {
+    expect(describeFailure('the mail layer refused')).toBe('the mail layer refused');
+  });
+
+  it('takes the words of a failure that is a Symbol', () => {
+    expect(describeFailure(Symbol('the mail layer refused'))).toBe('Symbol(the mail layer refused)');
+  });
+
+  it('never throws, whatever the failure is', () => {
+    // A value that cannot be turned into words at all.
+    expect(() => describeFailure(Object.create(null))).not.toThrow();
+    expect(typeof describeFailure(Object.create(null))).toBe('string');
+    expect(describeFailure(undefined)).toBe('undefined');
+    expect(describeFailure(null)).toBe('null');
   });
 });

@@ -17,13 +17,66 @@ import type { Env } from '../../src/types';
  * session. The token belongs to the project in the path.
  */
 
+/**
+ * Every statement the service sent to the database, with what it bound to it.
+ *
+ * The test holds the SQL of the service to what D1 accepts.
+ */
+let prepared: { sql: string; params: SQLInputValue[] }[] = [];
+
+/** The limit D1 puts on the pattern of a LIKE or a GLOB. */
+const MAX_PATTERN_BYTES = 50;
+
+/**
+ * The patterns of a statement: the ones written in it and the ones bound into it.
+ *
+ * Only a statement that uses LIKE or GLOB has patterns: a bound value of any other statement is
+ * a value and not a pattern.
+ */
+const patternsOf = (statement: { sql: string; params: SQLInputValue[] }) => {
+  if (!/\b(?:like|glob)\b/i.test(statement.sql)) return [];
+  const patterns: string[] = [];
+  for (const match of statement.sql.matchAll(/\b(?:like|glob)\s+'([^']*)'/gi)) patterns.push(match[1]);
+  for (const param of statement.params) {
+    if (typeof param === 'string' && /[%_]/.test(param)) patterns.push(param);
+  }
+  return patterns;
+};
+
+/**
+ * Refuse a pattern that is too long, the way D1 refuses it.
+ *
+ * The SQLite of the tests has a limit of 50,000 bytes, so a pattern that D1 refuses would work
+ * here and the tests would not see the failure it causes.
+ */
+const refuseBigPatterns = (sql: string, params: SQLInputValue[]) => {
+  for (const pattern of patternsOf({ sql, params })) {
+    if (Buffer.byteLength(pattern, 'utf8') > MAX_PATTERN_BYTES) {
+      throw new Error('LIKE or GLOB pattern too complex');
+    }
+  }
+};
+
+/**
+ * The part of a statement that says which rows it wants.
+ */
+const whereOf = (sql: string) => {
+  const at = sql.toLowerCase().indexOf(' where ');
+  return at === -1 ? '' : sql.slice(at);
+};
+
 function d1(sqlite: DatabaseSync) {
   return {
     prepare(sql: string) {
       const statement = sqlite.prepare(sql);
       let params: SQLInputValue[] = [];
       return {
-        bind(...values: SQLInputValue[]) { params = values; return this; },
+        bind(...values: SQLInputValue[]) {
+          params = values;
+          prepared.push({ sql, params: values });
+          refuseBigPatterns(sql, values);
+          return this;
+        },
         async run() { return { success: true, meta: statement.run(...params) }; },
         async all() { return { results: statement.all(...params) }; },
         async first() { return statement.get(...params) ?? null; },
@@ -156,6 +209,7 @@ describe('The service acts on one account', () => {
       .all() as any[];
 
   beforeEach(() => {
+    prepared = [];
     sqlite = new DatabaseSync(':memory:');
     for (const file of readdirSync('migrations').filter(name => name.endsWith('.sql')).sort()) {
       sqlite.exec(readFileSync(join('migrations', file), 'utf8'));
@@ -743,6 +797,110 @@ describe('The service acts on one account', () => {
     // The scrub goes as one unit: what it did not finish is still there, and the record says so.
     const audit = sqlite.prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-1'`).get() as any;
     expect(audit.event_data).toContain('member@example.com');
+  });
+
+  it('takes an address of sixty bytes or more out of every table', async () => {
+    const address = 'a-long-address-of-a-member-of-the-calisthenics-care-program@example.com';
+    expect(Buffer.byteLength(address, 'utf8')).toBeGreaterThanOrEqual(60);
+    insertUser({ email: address });
+    // The history of the account, and the rows nobody wrote under it.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: address, method: 'password' }));
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-unattributed', ?, 'password_reset_requested', 'failure', NULL, ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: address, error: 'the mail layer refused' }));
+    sqlite.prepare(
+      `INSERT INTO auth_attempts (id, project_id, attempt_type, email, ip_address, success, user_id, created_at)
+       VALUES ('attempt-1', ?, 'login', ?, '127.0.0.1', 0, 'user-1', '2026-01-01 00:00:00')`
+    ).run(PROJECT, address);
+    sqlite.prepare(
+      `INSERT INTO auth_attempts (id, project_id, attempt_type, email, ip_address, success, user_id, created_at)
+       VALUES ('attempt-unattributed', ?, 'login', ?, '127.0.0.1', 0, NULL, '2026-01-01 00:00:00')`
+    ).run(PROJECT, address);
+    sqlite.prepare(
+      `INSERT INTO one_time_tokens (id, project_id, user_id, email, token_hash, token_type, expires_at, used_at, created_at, attempts)
+       VALUES ('token-unattributed', ?, NULL, ?, 'the-hash', 'confirmation', 9999999999, NULL, 1, 0)`
+    ).run(PROJECT, address);
+    sqlite.prepare(
+      `INSERT INTO password_reset_tokens (id, user_id, project_id, email, token_hash, created_at, expires_at)
+       VALUES ('reset-1', 'user-1', ?, ?, 'the-hash', 1, 9999999999)`
+    ).run(PROJECT, address);
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    // Nothing of the account is left anywhere in the service.
+    for (const { table, value } of everyValue()) {
+      expect(value.includes(address), `${table} still holds the address`).toBe(false);
+    }
+  });
+
+  it('looks for the rows that hold the address without building a pattern out of it', async () => {
+    const address = 'a-long-address-of-a-member-of-the-calisthenics-care-program@example.com';
+    insertUser({ email: address });
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: address, method: 'password' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    // The statement that looks for the rows of the project that may hold the address.
+    const shortlist = prepared.filter(
+      statement =>
+        /from "audit_logs"/i.test(statement.sql) && /event_data/i.test(whereOf(statement.sql))
+    );
+    expect(shortlist.length).toBeGreaterThan(0);
+
+    for (const statement of shortlist) {
+      // No pattern of it is longer than D1 accepts, and none of them is built out of the address.
+      for (const pattern of patternsOf(statement)) {
+        expect(Buffer.byteLength(pattern, 'utf8')).toBeLessThanOrEqual(MAX_PATTERN_BYTES);
+        expect(pattern).not.toContain(address);
+      }
+      // And nothing it binds holds the address either.
+      for (const param of statement.params) {
+        expect(String(param)).not.toContain(address);
+      }
+    }
+  });
+
+  it('takes an address with letters outside ASCII out of the rows that spell it in another case', async () => {
+    insertUser({ email: 'müller@example.com' });
+    // The service wrote the address down without saying whose it was, in another case.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-unattributed', ?, 'password_reset_requested', 'failure', NULL, '{"email":"MÜLLER@EXAMPLE.COM","error":"the mail layer refused"}', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO auth_attempts (id, project_id, attempt_type, email, ip_address, success, user_id, created_at)
+       VALUES ('attempt-unattributed', ?, 'login', 'MÜLLER@EXAMPLE.COM', '127.0.0.1', 0, NULL, '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    sqlite.prepare(
+      `INSERT INTO one_time_tokens (id, project_id, user_id, email, token_hash, token_type, expires_at, used_at, created_at, attempts)
+       VALUES ('token-unattributed', ?, NULL, 'MÜLLER@EXAMPLE.COM', 'the-hash', 'confirmation', 9999999999, NULL, 1, 0)`
+    ).run(PROJECT);
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    const audit = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-unattributed'`)
+      .get() as any;
+    expect(audit.event_data).not.toContain('MÜLLER@EXAMPLE.COM');
+    const attempt = sqlite
+      .prepare(`SELECT email FROM auth_attempts WHERE id = 'attempt-unattributed'`)
+      .get() as any;
+    expect(attempt.email).toBeNull();
+    const token = sqlite.prepare(`SELECT id FROM one_time_tokens WHERE id = 'token-unattributed'`).get();
+    expect(token).toBeUndefined();
   });
 
   it('never answers with a password, a hash or a token', async () => {

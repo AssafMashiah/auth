@@ -160,6 +160,28 @@ export function withoutAddresses(text: string): string {
 }
 
 /**
+ * The words of a failure, whatever the failure is.
+ *
+ * A failure is not always an Error: it may be a word, a Symbol, or a value that cannot be turned
+ * into words at all. Asking such a value for its words throws, and a failure that throws while
+ * it is written down replaces the failure that came and leaves no record behind. The words are
+ * therefore taken in a way that cannot throw.
+ *
+ * @param error - The failure
+ * @returns The words of the failure
+ */
+export function describeFailure(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  if (typeof error === 'symbol') return error.toString();
+  try {
+    return String(error);
+  } catch {
+    return 'the failure';
+  }
+}
+
+/**
  * Mask sensitive data for logging
  * @param data - Data to mask
  * @returns Masked string

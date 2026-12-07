@@ -1,5 +1,5 @@
 import { drizzle } from 'drizzle-orm/d1';
-import { and, eq, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import {
   appleGrants,
@@ -54,6 +54,11 @@ export interface ScrubReport {
  *
  * The addresses the service looks for come from two places only: the address of the account, and
  * the known address fields of the account's own rows. Free text is not one of them.
+ *
+ * The rows are found without a pattern built out of the address: D1 refuses a LIKE pattern of more
+ * than 50 bytes. The rows of the project that may hold an address are picked by a fixed sign, and
+ * the address is matched in JavaScript, where the case of the letters is folded the way a person
+ * writes it and not the way SQLite folds ASCII.
  *
  * What is left on purpose: the address of the network a call came from and the client it came
  * from. The ticket does not name them, and a record of where a call came from is worth keeping.
@@ -142,9 +147,13 @@ export class AccountScrubService {
       .where(and(eq(passwordResetTokens.projectId, project.id), eq(passwordResetTokens.userId, user.id)))
       .all();
 
-    // The rows of the audit log that hold the address of the account and were not written down
-    // under it. The pattern is a guess: a sign in an address may mean any letter. The check that
-    // follows is the exact one.
+    // The rows of the audit log of the project that may hold the address of the account and
+    // were not written down under it.
+    //
+    // The predicate is fixed and small: D1 refuses a LIKE pattern of more than 50 bytes, so no
+    // pattern may be built out of the address (and a sign or a percent in an address is not a
+    // wildcard any more). A sign in an address may mean any letter: the rows are picked by that,
+    // and the check that follows is the exact one.
     const others = addresses.size === 0
       ? []
       : await db
@@ -153,7 +162,7 @@ export class AccountScrubService {
           .where(
             and(
               eq(auditLogs.projectId, project.id),
-              or(...[...addresses].map(address => sql`${auditLogs.eventData} LIKE ${'%' + address + '%'}`))
+              sql`${auditLogs.eventData} LIKE ${'%@%'}`
             )
           )
           .all();
@@ -211,23 +220,65 @@ export class AccountScrubService {
         .where(and(eq(refreshTokens.projectId, project.id), eq(refreshTokens.userId, user.id)))
     );
 
-    // The rows that hold the address of the account go too, whoever they were written for. The
-    // address is matched without regard to the case of the letters.
+    // The rows that hold the address of the account go too, whoever they were written for: the
+    // service writes rows without saying whose they are, and an address in one of them is still
+    // the address of the account.
+    //
+    // The rows that were written under the account are matched by the account. The rows that were
+    // not are matched here, in JavaScript: SQLite folds the case of ASCII letters only, and an
+    // address with a letter outside ASCII has a case that SQLite does not know.
     if (addresses.size > 0) {
-      const list = sql.join([...addresses].map(address => sql`${address}`), sql`, `);
-      statements.push(
-        db.update(authAttempts)
-          .set({ email: null })
-          .where(and(eq(authAttempts.projectId, project.id), sql`lower(${authAttempts.email}) IN (${list})`))
-      );
-      statements.push(
-        db.delete(oneTimeTokens)
-          .where(and(eq(oneTimeTokens.projectId, project.id), sql`lower(${oneTimeTokens.email}) IN (${list})`))
-      );
-      statements.push(
-        db.delete(passwordResetTokens)
-          .where(and(eq(passwordResetTokens.projectId, project.id), sql`lower(${passwordResetTokens.email}) IN (${list})`))
-      );
+      const unattributedAttempts = await db
+        .select({ id: authAttempts.id, email: authAttempts.email })
+        .from(authAttempts)
+        .where(
+          and(
+            eq(authAttempts.projectId, project.id),
+            isNull(authAttempts.userId),
+            isNotNull(authAttempts.email)
+          )
+        )
+        .all();
+      const unattributedLinks = await db
+        .select({ id: oneTimeTokens.id, email: oneTimeTokens.email })
+        .from(oneTimeTokens)
+        .where(
+          and(
+            eq(oneTimeTokens.projectId, project.id),
+            isNull(oneTimeTokens.userId),
+            isNotNull(oneTimeTokens.email)
+          )
+        )
+        .all();
+      const unattributedResets = await db
+        .select({ id: passwordResetTokens.id, email: passwordResetTokens.email })
+        .from(passwordResetTokens)
+        .where(
+          and(
+            eq(passwordResetTokens.projectId, project.id),
+            isNull(passwordResetTokens.userId),
+            isNotNull(passwordResetTokens.email)
+          )
+        )
+        .all();
+
+      // The attempts keep the fact that they happened, and lose the address.
+      for (const row of unattributedAttempts) {
+        if (!this.matchesAddress(row.email, addresses)) continue;
+        statements.push(
+          db.update(authAttempts).set({ email: null }).where(eq(authAttempts.id, row.id))
+        );
+      }
+
+      // The links of the address go whole: the payload of a link is not rewritten, the row goes.
+      for (const row of unattributedLinks) {
+        if (!this.matchesAddress(row.email, addresses)) continue;
+        statements.push(db.delete(oneTimeTokens).where(eq(oneTimeTokens.id, row.id)));
+      }
+      for (const row of unattributedResets) {
+        if (!this.matchesAddress(row.email, addresses)) continue;
+        statements.push(db.delete(passwordResetTokens).where(eq(passwordResetTokens.id, row.id)));
+      }
     }
 
     if (statements.length > 0) {
@@ -253,6 +304,18 @@ export class AccountScrubService {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Whether an address of a row is one of the addresses of the account.
+   *
+   * The comparison is in JavaScript, so the case of the letters is folded the way a language
+   * folds it. SQLite folds ASCII only, and an address with a letter outside ASCII has a case that
+   * SQLite does not know.
+   */
+  private matchesAddress(email: string | null, addresses: Set<string>): boolean {
+    if (!email) return false;
+    return addresses.has(email.trim().toLowerCase());
   }
 
   /**

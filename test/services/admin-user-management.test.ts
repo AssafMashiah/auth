@@ -630,6 +630,79 @@ describe('resendVerificationEmail', () => {
     const row = vi.mocked(auditService.logEvent).mock.calls.at(-1)![1] as any;
     expect(row.eventData.error).not.toContain('alice@example.com');
   });
+
+  it('writes the row of a failure that is a Symbol, and lets the original failure through', async () => {
+    const env = createMockEnv();
+    const mockDB = env.DB as any;
+    mockDB.prepare.mockReturnValue({
+      bind: vi.fn().mockReturnValue({
+        first: vi.fn().mockResolvedValue(makeUserRow({ emailVerified: false })),
+      }),
+    });
+    // The mail layer refused with a Symbol: a Symbol is not an Error and has no message.
+    const refusal = Symbol('the mail layer refused');
+    vi.mocked(emailService.sendConfirmationEmail).mockRejectedValueOnce(refusal);
+
+    let caught: unknown;
+    try {
+      await resendVerificationEmail(env, 'proj-1', 'user-1');
+    } catch (error) {
+      caught = error;
+    }
+
+    // The original failure is the one that comes out: writing it down does not mask it.
+    expect(caught).toBe(refusal);
+
+    // The row of the failure is written down.
+    expect(auditService.logEvent).toHaveBeenCalledWith(
+      env,
+      expect.objectContaining({
+        eventType: 'email_confirmation_requested',
+        eventStatus: 'failure',
+        eventData: expect.objectContaining({ action: 'resend' }),
+      })
+    );
+    const row = vi.mocked(auditService.logEvent).mock.calls.at(-1)![1] as any;
+    expect(row.eventData.error).toBe('Symbol(the mail layer refused)');
+    expect(row.eventData.error).not.toContain('alice@example.com');
+  });
+
+  it('writes the row of a failure that cannot be turned into words, and lets the original failure through', async () => {
+    const env = createMockEnv();
+    const mockDB = env.DB as any;
+    mockDB.prepare.mockReturnValue({
+      bind: vi.fn().mockReturnValue({
+        first: vi.fn().mockResolvedValue(makeUserRow({ emailVerified: false })),
+      }),
+    });
+    // The mail layer refused with a value that has no words at all: asking it for its words
+    // throws, and a failure that throws while it is written down replaces the failure that came.
+    const refusal = Object.create(null);
+    vi.mocked(emailService.sendConfirmationEmail).mockRejectedValueOnce(refusal);
+
+    let caught: unknown;
+    try {
+      await resendVerificationEmail(env, 'proj-1', 'user-1');
+    } catch (error) {
+      caught = error;
+    }
+
+    // The original failure is the one that comes out: the record does not mask it.
+    expect(caught).toBe(refusal);
+
+    // The row of the failure is written down.
+    expect(auditService.logEvent).toHaveBeenCalledWith(
+      env,
+      expect.objectContaining({
+        eventType: 'email_confirmation_requested',
+        eventStatus: 'failure',
+        eventData: expect.objectContaining({ action: 'resend' }),
+      })
+    );
+    const row = vi.mocked(auditService.logEvent).mock.calls.at(-1)![1] as any;
+    expect(typeof row.eventData.error).toBe('string');
+    expect(row.eventData.error).not.toContain('alice@example.com');
+  });
 });
 
 // =====================================================================

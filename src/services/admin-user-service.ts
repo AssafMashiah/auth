@@ -1,6 +1,6 @@
 import type { Env, User } from '../types';
 import { NotFoundError, BadRequestError } from '../utils/errors';
-import { withoutAddresses } from '../utils/helpers';
+import { describeFailure, withoutAddresses } from '../utils/helpers';
 import { userService } from './user-service';
 import { providerIdentityService, type ProviderIdentity } from './provider-identity-service';
 import { projectService } from './project-service';
@@ -349,8 +349,10 @@ export async function resendVerificationEmail(
   } catch (error: any) {
     // Log audit event for failure. The mail layer may quote the address it refused: the record
     // never keeps an address. A failure that is not an Error has no message: the reason is written
-    // as it is, and the failure that came is the one that goes out.
-    const reason = error instanceof Error ? error.message : String(error);
+    // as it is, and the failure that came is the one that goes out. The words of the failure are
+    // taken in a way that cannot throw, so that a failure that has no words does not replace the
+    // failure that came and leave no row behind.
+    const reason = describeFailure(error);
     await auditService.logEvent(env, {
       projectId,
       eventType: 'email_confirmation_requested',
