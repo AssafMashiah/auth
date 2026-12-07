@@ -162,10 +162,15 @@ export function withoutAddresses(text: string): string {
 /**
  * The words of a failure, whatever the failure is.
  *
- * A failure is not always an Error: it may be a word, a Symbol, or a value that cannot be turned
- * into words at all. Asking such a value for its words throws, and a failure that throws while
- * it is written down replaces the failure that came and leaves no record behind. The words are
- * therefore taken in a way that cannot throw.
+ * A failure is not always an Error: it may be a word, a Symbol, or a value with no primitive
+ * conversion of its own. Asking such a value for its words throws, and a failure that throws
+ * while it is written down replaces the failure that came and leaves no record behind. The words
+ * are therefore taken in a way that does not throw for the failures a service sees: an Error,
+ * a word, a Symbol, or a value with no primitive conversion.
+ *
+ * A failure that is built to throw is not covered: an Error whose message is a getter that
+ * throws, or a Proxy whose trap throws, still throws here. Nothing in the service hands the
+ * service such a failure.
  *
  * @param error - The failure
  * @returns The words of the failure

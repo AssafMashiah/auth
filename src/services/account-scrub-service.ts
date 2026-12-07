@@ -15,6 +15,26 @@ import type { Env, Project, User } from '../types';
 /** What takes the place of an address that is taken out. */
 const ADDRESS_GONE = 'the address';
 
+/**
+ * The characters that cannot be part of an address and end a token of one.
+ *
+ * A dot of a sentence does not belong to a domain either: a domain is a list of names, and a name
+ * is not empty.
+ */
+const NOT_IN_ADDRESS = "\\s\"'<>;,()\\[\\]{}=:/@|`";
+
+/**
+ * The address-shaped tokens of a text.
+ *
+ * A token is a whole address: a name, a sign and a domain of dot-separated names. Only a token
+ * that is the address of the account is taken out of a row: a token that only holds the address
+ * inside it is another address, and a record about another address is not mangled.
+ */
+const ADDRESS_TOKENS = new RegExp(
+  `[^${NOT_IN_ADDRESS}]+@[^${NOT_IN_ADDRESS}.]+(?:\\.[^${NOT_IN_ADDRESS}.]+)*`,
+  'g'
+);
+
 /** What takes the place of the rest of the identity of an account. */
 const IDENTITY_GONE = 'the identity of the account';
 
@@ -51,6 +71,9 @@ export interface ScrubReport {
  * The rows of the audit log are looked at whether they were written down under the account or not:
  * the service writes rows without saying whose they are, and an address in one of them is still the
  * address of the account.
+ *
+ * The rows of another account are never touched: the scrub may not rewrite a row that belongs to a
+ * live account, whatever that row holds.
  *
  * The addresses the service looks for come from two places only: the address of the account, and
  * the known address fields of the account's own rows. Free text is not one of them.
@@ -154,6 +177,9 @@ export class AccountScrubService {
     // pattern may be built out of the address (and a sign or a percent in an address is not a
     // wildcard any more). A sign in an address may mean any letter: the rows are picked by that,
     // and the check that follows is the exact one.
+    //
+    // The rows of another account are not in the shortlist: the scrub may never touch a row that
+    // belongs to a live account.
     const others = addresses.size === 0
       ? []
       : await db
@@ -162,6 +188,7 @@ export class AccountScrubService {
           .where(
             and(
               eq(auditLogs.projectId, project.id),
+              isNull(auditLogs.userId),
               sql`${auditLogs.eventData} LIKE ${'%@%'}`
             )
           )
@@ -177,8 +204,11 @@ export class AccountScrubService {
       seen.add(row.id);
       const parsed = this.parse(row.eventData);
       if (parsed === undefined) continue;
+      // The rows of another account are not ours: the scrub may never touch them, whatever they
+      // hold.
+      if (row.userId !== null && row.userId !== user.id) continue;
       // The rows of the account are written down again: the name of the account may be in them.
-      // The rows of other accounts are only touched when they hold the address of this one.
+      // The rows that were not written under it are only touched when they hold the address.
       if (row.userId !== user.id && !this.holdsAddress(parsed, addresses)) continue;
       const scrubbed = JSON.stringify(this.scrubValue(parsed, identity, addresses));
       if (scrubbed === row.eventData) continue;
@@ -320,14 +350,13 @@ export class AccountScrubService {
 
   /**
    * Whether a value that was written down holds one of the addresses.
+   *
+   * Only a whole token that is the address of the account counts: a token that only holds the
+   * address inside it is another address.
    */
   private holdsAddress(value: unknown, addresses: Set<string>): boolean {
     if (typeof value === 'string') {
-      const lower = value.toLowerCase();
-      for (const address of addresses) {
-        if (lower.includes(address)) return true;
-      }
-      return false;
+      return this.addressTokens(value).some(token => addresses.has(token.toLowerCase()));
     }
     if (Array.isArray(value)) {
       return value.some(item => this.holdsAddress(item, addresses));
@@ -364,19 +393,23 @@ export class AccountScrubService {
   }
 
   /**
+   * The address-shaped tokens of a text.
+   */
+  private addressTokens(text: string): string[] {
+    return text.match(ADDRESS_TOKENS) ?? [];
+  }
+
+  /**
    * Take the addresses out of the words of a value, whatever the case of the letters.
+   *
+   * Only a whole token that is the address of the account is taken out: a token that only holds
+   * the address inside it is another address, and a record about another address is not mangled.
    */
   private takeAddressesOut(text: string, addresses: Set<string>): string {
-    let out = text;
-    for (const address of addresses) {
-      if (!address) continue;
-      let at = out.toLowerCase().indexOf(address);
-      while (at !== -1) {
-        out = out.slice(0, at) + ADDRESS_GONE + out.slice(at + address.length);
-        at = out.toLowerCase().indexOf(address, at + ADDRESS_GONE.length);
-      }
-    }
-    return out;
+    return text.replace(
+      ADDRESS_TOKENS,
+      token => (addresses.has(token.toLowerCase()) ? ADDRESS_GONE : token)
+    );
   }
 }
 

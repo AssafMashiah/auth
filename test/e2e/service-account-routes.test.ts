@@ -903,6 +903,55 @@ describe('The service acts on one account', () => {
     expect(token).toBeUndefined();
   });
 
+  it('leaves the rows of another account alone, even when they hold the address of the account', async () => {
+    insertUser();
+    // Another member of the same project, whose row holds the address of the account that goes.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-other', ?, 'user_login', 'success', 'user-2', '{"email":"member@example.com","method":"password"}', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    // The row of the other account is not one word different: it is the same row.
+    const row = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-other'`)
+      .get() as any;
+    expect(row.event_data).toBe('{"email":"member@example.com","method":"password"}');
+  });
+
+  it('takes out the address itself and leaves the address that holds it inside alone', async () => {
+    insertUser();
+    // A row about another address, which only holds the address of the account inside it.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-longer', ?, 'password_reset_requested', 'failure', NULL, '{"email":"xmember@example.com"}', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+    // A row that holds the address of the account in the middle of a sentence.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-sentence', ?, 'password_reset_requested', 'failure', NULL, '{"error":"the mail layer refused member@example.com for you"}', '2026-01-01 00:00:00')`
+    ).run(PROJECT);
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    // The other address is another address: a record about it is not mangled.
+    const longer = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-longer'`)
+      .get() as any;
+    expect(longer.event_data).toBe('{"email":"xmember@example.com"}');
+
+    // The address of the account is taken out of the sentence, and nothing else is.
+    const sentence = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-sentence'`)
+      .get() as any;
+    expect(sentence.event_data).toBe('{"error":"the mail layer refused the address for you"}');
+  });
+
   it('never answers with a password, a hash or a token', async () => {
     insertUser({ email_verified: 0 });
     await insertSession('session-1', 'the-session-token');
