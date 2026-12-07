@@ -11,17 +11,64 @@ import {
   refreshTokens,
 } from '../db/schema';
 import type { Env, Project, User } from '../types';
+import { isValidEmail } from '../utils/validation';
 
 /** What takes the place of an address that is taken out. */
 const ADDRESS_GONE = 'the address';
 
 /**
- * The characters that cannot be part of an address and end a token of one.
+ * The characters of a name of an address, found out from the rule of the service.
  *
- * A dot of a sentence does not belong to a domain either: a domain is a list of names, and a name
- * is not empty.
+ * The rule is the rule the sign-up and the sign-in use: z.string().email(). It is asked about
+ * every printable character of ASCII, and a character belongs to the name when the rule accepts
+ * an address that holds it there.
+ *
+ * The matcher keeps no list of its own, so the two cannot drift apart: a character the rule
+ * starts to accept is a character of a name the next time the service starts.
  */
-const NOT_IN_ADDRESS = "\\s\"'<>;,()\\[\\]{}=:/@|`";
+const charactersOf = (addressWith: (character: string) => string): Set<string> => {
+  const characters = new Set<string>();
+  for (let code = 0x21; code < 0x7f; code++) {
+    const character = String.fromCharCode(code);
+    if (isValidEmail(addressWith(character))) characters.add(character);
+  }
+  return characters;
+};
+
+/**
+ * The characters of the name before the sign of an address.
+ */
+const LOCAL_CHARACTERS = charactersOf(character => `a${character}a@example.com`);
+
+/**
+ * The characters of the name after the sign of an address.
+ *
+ * The two parts of an address do not hold the same characters: the rule accepts an apostrophe in
+ * the name before the sign and none in the name after it.
+ */
+const DOMAIN_CHARACTERS = charactersOf(character => `member@a${character}b.example.com`);
+
+/**
+ * A pattern of the characters of a name.
+ *
+ * The dot is not one of them: it separates the names. The letters and the digits of every script
+ * are in it: the rule of the service is written in ASCII, but an address in a row of the service
+ * may hold a letter of another script, and such an address is a name too - it is not cut in half.
+ */
+const namePattern = (characters: Set<string>): string => {
+  const escaped = [...characters]
+    .filter(character => character !== '.')
+    .sort()
+    .map(character => character.replace(/[\\\]^-]/, '\\$&'))
+    .join('');
+  return `[${escaped}\\p{L}\\p{N}]`;
+};
+
+/** The characters of the name before the sign, as a pattern. */
+const LOCAL_NAME = namePattern(LOCAL_CHARACTERS);
+
+/** The characters of the name after the sign, as a pattern. */
+const DOMAIN_NAME = namePattern(DOMAIN_CHARACTERS);
 
 /**
  * The address-shaped tokens of a text.
@@ -29,11 +76,24 @@ const NOT_IN_ADDRESS = "\\s\"'<>;,()\\[\\]{}=:/@|`";
  * A token is a whole address: a name, a sign and a domain of dot-separated names. Only a token
  * that is the address of the account is taken out of a row: a token that only holds the address
  * inside it is another address, and a record about another address is not mangled.
+ *
+ * The punctuation of a sentence cannot be part of an address, so it is not part of the token: the
+ * address at the end of a sentence is a whole token, with or without a mark.
  */
 const ADDRESS_TOKENS = new RegExp(
-  `[^${NOT_IN_ADDRESS}]+@[^${NOT_IN_ADDRESS}.]+(?:\\.[^${NOT_IN_ADDRESS}.]+)*`,
-  'g'
+  `(?:${LOCAL_NAME}+\\.)*${LOCAL_NAME}+@${DOMAIN_NAME}+(?:\\.${DOMAIN_NAME}+)*`,
+  'gu'
 );
+
+/**
+ * The address-shaped tokens of a text.
+ *
+ * @param text - The text to read
+ * @returns Every token of the text that is shaped like an address
+ */
+export function addressTokensOf(text: string): string[] {
+  return text.match(ADDRESS_TOKENS) ?? [];
+}
 
 /** What takes the place of the rest of the identity of an account. */
 const IDENTITY_GONE = 'the identity of the account';
@@ -82,6 +142,10 @@ export interface ScrubReport {
  * than 50 bytes. The rows of the project that may hold an address are picked by a fixed sign, and
  * the address is matched in JavaScript, where the case of the letters is folded the way a person
  * writes it and not the way SQLite folds ASCII.
+ *
+ * The shape of an address is the shape the rule of the service accepts: the matcher asks that rule
+ * which characters the name before the sign and the name after it may hold, so the two cannot
+ * drift apart.
  *
  * What is left on purpose: the address of the network a call came from and the client it came
  * from. The ticket does not name them, and a record of where a call came from is worth keeping.
@@ -356,7 +420,7 @@ export class AccountScrubService {
    */
   private holdsAddress(value: unknown, addresses: Set<string>): boolean {
     if (typeof value === 'string') {
-      return this.addressTokens(value).some(token => addresses.has(token.toLowerCase()));
+      return addressTokensOf(value).some(token => addresses.has(token.toLowerCase()));
     }
     if (Array.isArray(value)) {
       return value.some(item => this.holdsAddress(item, addresses));
@@ -390,13 +454,6 @@ export class AccountScrubService {
       return out;
     }
     return value;
-  }
-
-  /**
-   * The address-shaped tokens of a text.
-   */
-  private addressTokens(text: string): string[] {
-    return text.match(ADDRESS_TOKENS) ?? [];
   }
 
   /**

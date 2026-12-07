@@ -952,6 +952,116 @@ describe('The service acts on one account', () => {
     expect(sentence.event_data).toBe('{"error":"the mail layer refused the address for you"}');
   });
 
+  it('takes an address with an apostrophe out of the rows of the account', async () => {
+    // The rule of the service accepts an apostrophe in the name of an address.
+    insertUser({ email: "o'brien@example.com" });
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: "o'brien@example.com", method: 'password' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    const row = sqlite.prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-1'`).get() as any;
+    expect(row.event_data).not.toContain("o'brien@example.com");
+    expect(row.event_data).toContain('the address');
+
+    // Nothing was left behind, so the record of the deletion says nothing of a failure.
+    const deleted = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE event_type = 'user_deleted'`)
+      .get() as any;
+    expect(JSON.parse(deleted.event_data).scrub).toBeUndefined();
+  });
+
+  it('takes an address with an apostrophe out of the rows nobody wrote under the account', async () => {
+    insertUser({ email: "o'brien@example.com" });
+    // The service wrote the address down without saying whose it was.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-unattributed', ?, 'password_reset_requested', 'failure', NULL, ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: "o'brien@example.com", error: 'the mail layer refused' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    const row = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-unattributed'`)
+      .get() as any;
+    expect(row.event_data).not.toContain("o'brien@example.com");
+    expect(row.event_data).toContain('the address');
+  });
+
+  it('takes an address with an apostrophe out of free text', async () => {
+    insertUser({ email: "o'brien@example.com" });
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-sentence', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ error: "the mail layer refused o'brien@example.com for you" }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    const row = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-sentence'`)
+      .get() as any;
+    expect(row.event_data).toBe('{"error":"the mail layer refused the address for you"}');
+  });
+
+  it('takes the address out of a sentence that ends with a mark', async () => {
+    insertUser();
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-mark', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ error: 'the mail layer refused member@example.com! for you' }));
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-question', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ error: 'did the mail of member@example.com? go out' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    // The mark is the mark of the sentence: it is not part of the address, and it stays.
+    const mark = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-mark'`)
+      .get() as any;
+    expect(mark.event_data).toBe('{"error":"the mail layer refused the address! for you"}');
+    const question = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-question'`)
+      .get() as any;
+    expect(question.event_data).toBe('{"error":"did the mail of the address? go out"}');
+  });
+
+  it('takes the address with a sign in it out and leaves the address the sign may stand for alone', async () => {
+    insertUser({ email: 'a_b@example.com' });
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-1', ?, 'user_login', 'success', 'user-1', ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: 'a_b@example.com', method: 'password' }));
+    // Another address, whose name holds the sign where the name of the account holds it. A sign is
+    // a letter of a name and not a wildcard: the row is about another address.
+    sqlite.prepare(
+      `INSERT INTO audit_logs (id, project_id, event_type, event_status, user_id, event_data, created_at)
+       VALUES ('audit-other', ?, 'password_reset_requested', 'failure', NULL, ?, '2026-01-01 00:00:00')`
+    ).run(PROJECT, JSON.stringify({ email: 'axb@example.com' }));
+
+    const response = await request('DELETE', `/api/auth/${PROJECT}/service/users/user-1`);
+
+    expect(response.status).toBe(200);
+
+    const row = sqlite.prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-1'`).get() as any;
+    expect(row.event_data).not.toContain('a_b@example.com');
+    const other = sqlite
+      .prepare(`SELECT event_data FROM audit_logs WHERE id = 'audit-other'`)
+      .get() as any;
+    expect(other.event_data).toBe('{"email":"axb@example.com"}');
+  });
+
   it('never answers with a password, a hash or a token', async () => {
     insertUser({ email_verified: 0 });
     await insertSession('session-1', 'the-session-token');

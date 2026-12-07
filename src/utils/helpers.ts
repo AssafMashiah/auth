@@ -168,9 +168,10 @@ export function withoutAddresses(text: string): string {
  * are therefore taken in a way that does not throw for the failures a service sees: an Error,
  * a word, a Symbol, or a value with no primitive conversion.
  *
- * A failure that is built to throw is not covered: an Error whose message is a getter that
- * throws, or a Proxy whose trap throws, still throws here. Nothing in the service hands the
- * service such a failure.
+ * A Proxy whose trap throws when it is asked for its words is caught: it answers "the
+ * failure". Only the traps that are hit before the try still throw: the trap of the prototype,
+ * which the instanceof asks for, and the getter of the message of a Proxy of an Error. Nothing in
+ * the service hands the service such a failure.
  *
  * @param error - The failure
  * @returns The words of the failure
