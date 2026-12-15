@@ -22,6 +22,16 @@ export function getTimestamp(date: Date = new Date()): string {
 }
 
 /**
+ * A time in the shape the database writes by itself: `YYYY-MM-DD HH:MM:SS`, in UTC.
+ * Used where a time is compared with a stored column, so that both sides speak the same shape.
+ * @param date - The time to write
+ * @returns The time as `YYYY-MM-DD HH:MM:SS`
+ */
+export function formatUtcTimestamp(date: Date = new Date()): string {
+  return date.toISOString().replace('T', ' ').replace(/\.\d+Z$/, '');
+}
+
+/**
  * Check if a date has expired
  * @param expiryDate - Expiry date string (ISO format)
  * @returns True if expired
@@ -134,6 +144,47 @@ export function generateProjectIdFromName(name: string): string {
  */
 export function generateUserTableName(projectId: string): string {
   return `${sanitizeTableName(projectId)}_users`;
+}
+
+/**
+ * The words of a message, without the address of a member in them.
+ *
+ * The mail layer may quote the address it refused, and a record never keeps an address: the words
+ * around it are kept, so the reason of a failure is still readable.
+ *
+ * @param text - The words of the message
+ * @returns The same words, with every address in them taken out
+ */
+export function withoutAddresses(text: string): string {
+  return text.replace(/[^\s@]+@[^\s@]+/g, 'the address');
+}
+
+/**
+ * The words of a failure, whatever the failure is.
+ *
+ * A failure is not always an Error: it may be a word, a Symbol, or a value with no primitive
+ * conversion of its own. Asking such a value for its words throws, and a failure that throws
+ * while it is written down replaces the failure that came and leaves no record behind. The words
+ * are therefore taken in a way that does not throw for the failures a service sees: an Error,
+ * a word, a Symbol, or a value with no primitive conversion.
+ *
+ * A Proxy whose trap throws when it is asked for its words is caught: it answers "the
+ * failure". Only the traps that are hit before the try still throw: the trap of the prototype,
+ * which the instanceof asks for, and the getter of the message of a Proxy of an Error. Nothing in
+ * the service hands the service such a failure.
+ *
+ * @param error - The failure
+ * @returns The words of the failure
+ */
+export function describeFailure(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  if (typeof error === 'symbol') return error.toString();
+  try {
+    return String(error);
+  } catch {
+    return 'the failure';
+  }
 }
 
 /**

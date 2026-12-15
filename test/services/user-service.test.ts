@@ -83,7 +83,7 @@ describe('UserService', () => {
       // so the projection is allowed to grow: we just assert the table name
       // was sanitized and the WHERE clause is intact.
       expect(prepareCall).toContain('FROM testDROPTABLEusers');
-      expect(prepareCall).toContain("WHERE email = ? AND status != 'deleted' LIMIT 1");
+      expect(prepareCall).toContain("WHERE email = ? COLLATE NOCASE AND status != 'deleted' LIMIT 1");
     });
   });
 
@@ -118,36 +118,25 @@ describe('UserService', () => {
     });
   });
 
-  describe('getUserByOAuth', () => {
-    it('should return user when found', async () => {
-      const mockUser = {
-        id: 'user-123',
-        email: 'test@example.com',
-        oauth_provider: 'google',
-        oauth_provider_user_id: 'google-123',
-        status: 'active',
-      };
-      mockDB.prepare.mockReturnValue({
-        bind: vi.fn().mockReturnValue({
-          first: vi.fn().mockResolvedValue(mockUser),
-        }),
+  describe('provider identity', () => {
+    it('does not read the provider columns: the identity lives in its own table', async () => {
+      // The provider identity moved to the shared provider_identities table, so one account may
+      // hold several ways in. The user row no longer carries a provider.
+      const captured: string[] = [];
+      mockDB.prepare.mockImplementation((query: string) => {
+        captured.push(query);
+        return {
+          bind: vi.fn().mockReturnValue({
+            first: vi.fn().mockResolvedValue(null),
+          }),
+        };
       });
 
-      const result = await service.getUserByOAuth(env, 'test_project_users', 'google', 'google-123');
+      await service.getUserById(env, 'test_project_users', 'user-123');
 
-      expect(result).toEqual(mockUser);
-    });
-
-    it('should return null when not found', async () => {
-      mockDB.prepare.mockReturnValue({
-        bind: vi.fn().mockReturnValue({
-          first: vi.fn().mockResolvedValue(null),
-        }),
-      });
-
-      const result = await service.getUserByOAuth(env, 'test_project_users', 'google', 'nonexistent');
-
-      expect(result).toBeNull();
+      expect(captured[0]).not.toMatch(/oauth_provider/i);
+      expect(captured[0]).not.toMatch(/oauth_provider_user_id/i);
+      expect(captured[0]).not.toMatch(/oauth_raw_user_data/i);
     });
   });
 

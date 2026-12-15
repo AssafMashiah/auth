@@ -1,8 +1,15 @@
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, desc, sql } from 'drizzle-orm';
+import { eq, and, desc, sql, type SQL } from 'drizzle-orm';
 import { authAttempts, rateLimitRules } from '../db/schema';
 import type { Env, RateLimitRule } from '../types';
 import { RateLimitError } from '../utils/errors';
+import { formatUtcTimestamp } from '../utils/helpers';
+
+/**
+ * The kinds of attempt the service counts. A rule holds one kind to its limit, so a wrong password
+ * says nothing about a provider sign-in.
+ */
+export type AttemptType = 'login' | 'register' | 'password_reset' | 'oauth' | 'refresh';
 
 /**
  * Rate Limit Service - Handles rate limiting and attempt tracking
@@ -20,7 +27,7 @@ export class RateLimitService {
   async checkRateLimit(
     env: Env,
     projectId: string,
-    attemptType: string,
+    attemptType: AttemptType,
     ipAddress: string,
     email?: string
   ): Promise<void> {
@@ -39,7 +46,7 @@ export class RateLimitService {
       .all();
 
     for (const rule of rules as unknown as RateLimitRule[]) {
-      const isLimited = await this.checkRule(env, projectId, rule, ipAddress, email);
+      const isLimited = await this.checkRule(env, projectId, attemptType, rule, ipAddress, email);
       if (isLimited) {
         throw new RateLimitError(
           `Rate limit exceeded. Please try again later.`,
@@ -53,6 +60,7 @@ export class RateLimitService {
    * Check a specific rate limit rule
    * @param env - Environment bindings
    * @param projectId - Project ID
+   * @param attemptType - Type of attempt
    * @param rule - Rate limit rule
    * @param ipAddress - IP address
    * @param email - Email (optional)
@@ -61,6 +69,7 @@ export class RateLimitService {
   private async checkRule(
     env: Env,
     projectId: string,
+    attemptType: AttemptType,
     rule: RateLimitRule,
     ipAddress: string,
     email?: string
@@ -68,20 +77,34 @@ export class RateLimitService {
     const db = drizzle(env.DB);
 
     // Calculate time window
-    const windowStart = new Date(Date.now() - rule.windowSeconds * 1000).toISOString();
+    const windowStart = formatUtcTimestamp(new Date(Date.now() - rule.windowSeconds * 1000));
 
     // Build conditions array
-    const conditions = [
+    const conditions: SQL<unknown>[] = [
       eq(authAttempts.projectId, projectId),
+      // A rule holds one kind of attempt to its limit. A wrong password says nothing about a
+      // provider sign-in, so the kinds are counted apart.
+      eq(authAttempts.attemptType, attemptType),
       eq(authAttempts.success, false),
-      sql`${authAttempts.createdAt} > ${windowStart}`
+      // The stored time is written by the database as `YYYY-MM-DD HH:MM:SS`, and some rows are
+      // written in the ISO form. Both are compared in the same shape, or the window never matches
+      // and no limit ever holds.
+      sql`replace(replace(${authAttempts.createdAt}, 'T', ' '), 'Z', '') > ${windowStart}`
     ];
 
     // Apply rule-specific filters
     if (rule.ruleType === 'per_ip') {
       conditions.push(eq(authAttempts.ipAddress, ipAddress));
-    } else if (rule.ruleType === 'per_email' && email) {
-      conditions.push(eq(authAttempts.email, email));
+    } else if (rule.ruleType === 'per_email') {
+      // The rule is about one address. A route that does not know the address yet — an Apple or a
+      // Google sign-in, where the address comes out of the token — is held by its own address
+      // instead. The rule must never fall back to the whole project: one member's wrong password
+      // would then lock every other member's sign-in out.
+      conditions.push(
+        email
+          ? eq(authAttempts.email, email)
+          : eq(authAttempts.ipAddress, ipAddress)
+      );
     }
 
     const result = await db

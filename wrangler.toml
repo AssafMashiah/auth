@@ -48,6 +48,13 @@ name = "EMAIL"
 #   Set with: wrangler secret put CF_API_TOKEN
 #   (Can be overridden per-provider via the admin dashboard)
 #
+# OPTIONAL SECRETS (for Sign in with Apple):
+# - APPLE_PRIVATE_KEY: The Apple .p8 private key (the contents of the file Apple gave when the
+#   key was created). It signs the client secret Apple expects, and it is what lets the service
+#   end a grant at Apple when a member disconnects Apple or deletes the account.
+#   Set with: wrangler secret put APPLE_PRIVATE_KEY
+#   The key never enters this file, a fixture or a log.
+#
 # NON-SECRET VARS (configure via [vars] in this file, or `wrangler deploy --var`):
 # - ADMIN_DOMAIN: Comma-separated origins allowed to call /api/admin/* with
 #   credentials (e.g. the admin UI origin). Used by corsMiddleware.
@@ -58,10 +65,10 @@ name = "EMAIL"
 #   matched exactly (scheme + host + port); no wildcards or subdomain globs.
 #
 #   Required clients for the Sharp Thought tenant:
-#     https://service.sharpthought.app,https://web.sharpthought.app,https://admin.sharpthought.app,https://www.sharpthought.app
+#     https://service.sharpthought.app,https://admin.sharpthought.app,https://www.sharpthought.app
 #   Set with (example):
 #     [vars]
-#     CLIENT_ORIGINS = "https://service.sharpthought.app,https://web.sharpthought.app,https://admin.sharpthought.app,https://www.sharpthought.app"
+#     CLIENT_ORIGINS = "https://service.sharpthought.app,https://admin.sharpthought.app,https://www.sharpthought.app"
 #
 
 [vars]
@@ -69,12 +76,27 @@ name = "EMAIL"
 # These are the only origins permitted to call /api/auth/* with credentials.
 # ADMIN_DOMAIN is intentionally not pinned here - it is per-environment and
 # stays in [env.production]/[env.dev] blocks (or as a secret).
-#
-# All four production tenant origins (service, web, admin, www) MUST be pinned
-# here so future deploys do not silently drop the actual user origin
-# (https://web.sharpthought.app). See test/config/client-origins-config.test.ts
-# for the regression guard.
 CLIENT_ORIGINS = "https://service.sharpthought.app,https://web.sharpthought.app,https://admin.sharpthought.app,https://www.sharpthought.app"
+# Native Sign in with Apple: identity-token audiences (bundle ids) per project.
+APPLE_AUDIENCES = '{"marginalia":["app.sharpthought.journal"],"calisthenics_care":["app.sharpthought.health"]}'
+# Sign in with Apple: the credential the service needs to end a grant at Apple.
+# - APPLE_CLIENT_ID: the Services ID of the app (its bundle id). One value, or a JSON map of
+#   project id to Services ID when the worker serves more than one app.
+# - APPLE_TEAM_ID: the Apple developer team id; the "iss" of the client secret.
+# - APPLE_KEY_ID: the id of the .p8 key; the "kid" of the client secret.
+# - APPLE_PRIVATE_KEY: the .p8 private key itself, a secret and never a var:
+#     wrangler secret put APPLE_PRIVATE_KEY
+#   Without these the Apple sign-in keeps working and the grant at Apple stays not_configured.
+APPLE_CLIENT_ID = ""
+APPLE_TEAM_ID = ""
+APPLE_KEY_ID = ""
+# Sign in with Google (POST /api/auth/:projectId/google): the Google OAuth
+# client ids whose ID tokens a project accepts, one web and one iOS client.
+# Client ids are public. Until set, the route answers "not configured".
+# GOOGLE_AUDIENCES = '{"marginalia":["<web client id>.apps.googleusercontent.com","<ios client id>.apps.googleusercontent.com"]}'
+# ProjectMail (src/project-mail.ts): the sender each project's follow-up emails use. A project without an entry
+# cannot send them; sign-in emails keep the shared provider sender.
+PROJECT_SENDERS = '{"calisthenics_care":{"email":"hello@sharpthought.app","name":"Calisthenics Care"}}'
 
 [observability]
 enabled = true

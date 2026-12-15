@@ -18,6 +18,14 @@ export interface Env {
   EMAIL_CONFIRMATION_BASE_URL?: string;
   CF_ACCOUNT_ID?: string;
   CF_API_TOKEN?: string;
+  APPLE_AUDIENCES?: string; // JSON: { "<projectId>": ["<bundle id>", ...] } for native Sign in with Apple
+  APPLE_CLIENT_ID?: string; // The Apple Services ID (the app's bundle id) the authorization code is exchanged for
+  APPLE_TEAM_ID?: string; // The Apple developer team id; the "iss" of the client secret
+  APPLE_KEY_ID?: string; // The id of the Apple private key; the "kid" of the client secret
+  APPLE_PRIVATE_KEY?: string; // The Apple .p8 private key (secret); it signs the client secret
+  GOOGLE_AUDIENCES?: string; // JSON: { "<projectId>": ["<OAuth client id>", ...] } for Sign in with Google with an ID token
+  PROJECT_SENDERS?: string; // JSON: { "<projectId>": { "email": "...", "name": "..." } }, the sender for ProjectMail sends only
+  SERVICE_TOKENS?: string; // JSON: { "<projectId>": "<token>" }, the service tokens of the account administration routes
 }
 
 export interface SystemSettings {
@@ -63,7 +71,22 @@ export type EmailTemplateType =
   | 'magic_link'
   | 'email_change'
   | 'otp'
-  | 'invite';
+  | 'invite'
+  | 'followup_member'
+  | 'followup_other'
+  | 'email_changed'
+  | 'address_changed'
+  | 'password_changed'
+  | 'sessions_ended'
+  | 'account_deleted';
+
+/** The notices the service sends when an account event happens: the address changed, the password changed,
+ * every session ended, the account was deleted. */
+export type AccountEventTemplateType =
+  | 'address_changed'
+  | 'password_changed'
+  | 'sessions_ended'
+  | 'account_deleted';
 
 export interface EmailTemplate {
   id: string;
@@ -135,6 +158,8 @@ export interface CreateOAuthProviderData {
 }
 
 // User types (for dynamic user tables)
+// The provider identities (Google, Apple) are not here: they live in the shared
+// `provider_identities` table, so one account may hold several ways in.
 export interface User {
   id: string;
   email: string;
@@ -142,9 +167,6 @@ export interface User {
   phone: string | null;
   phoneVerified: boolean;
   passwordHash: string | null;
-  oauthProvider: string | null;
-  oauthProviderUserId: string | null;
-  oauthRawUserData: string | null;
   displayName: string | null;
   avatarUrl: string | null;
   metadata: string | null;
@@ -158,11 +180,29 @@ export interface RegisterData {
   email: string;
   password: string;
   displayName?: string;
+  /** The name of the device the session belongs to, shown in the account's device list. */
+  deviceName?: string;
 }
 
 export interface LoginData {
   email: string;
   password: string;
+  /** The name of the device the session belongs to, shown in the account's device list. */
+  deviceName?: string;
+}
+
+/** A live session: one device signed in to an account. */
+export interface SessionSummary {
+  id: string;
+  projectId: string;
+  userId: string;
+  tokenHash: string;
+  deviceName: string | null;
+  userAgent: string | null;
+  ipAddress: string | null;
+  expiresAt: string;
+  createdAt: string | null;
+  lastUsedAt: string | null;
 }
 
 // Admin types

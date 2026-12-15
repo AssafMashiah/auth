@@ -186,6 +186,38 @@ const { data } = await response.json();
 ----------------------------------------
 
 ----------------------------------------
+TITLE: Sign In With Apple
+DESCRIPTION: Native Sign in with Apple. Send the identity token Apple signed and the raw nonce you made for this attempt. The service hashes the nonce (SHA-256, lowercase hex) and compares it with the nonce claim of the token; a token without that nonce, or with another one, is refused, and a nonce may be used once, so a replayed token is refused. An Apple identity that is already linked signs straight in; an Apple address that matches an account joins that account, whatever else that account already has.
+```typescript
+// POST /api/auth/:projectId/apple
+const response = await fetch('https://your-worker.com/api/auth/PROJECT_ID/apple', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    identityToken: 'THE_IDENTITY_TOKEN_APPLE_SIGNED',
+    nonce: 'THE_RAW_NONCE_OF_THIS_ATTEMPT', // 16-200 characters
+    deviceName: "John's iPhone", // optional
+    fullName: { givenName: 'John', familyName: 'Doe' }, // optional, first sign-in only
+  }),
+});
+
+const { data } = await response.json();
+// data: {
+//   user: { id, email, displayName },
+//   accessToken: "...",
+//   refreshToken: "...",
+//   accountCreated: true // true when this sign-in opened the account
+// }
+
+// Errors: 400 the project has no Apple audience, or the body carries no usable nonce;
+//         401 the token does not match the nonce, was already used, is malformed or expired,
+//                Apple shared no verified address, or the account's address was never confirmed;
+//         404 the project is not known; 409 the Apple account belongs to another account;
+//         429 too many attempts.
+```
+----------------------------------------
+
+----------------------------------------
 TITLE: Configure Email Provider
 DESCRIPTION: Configure SendGrid or other providers for sending system emails.
 ```typescript
@@ -296,5 +328,136 @@ DESCRIPTION: High-level system architecture overview.
  * Scaling: Workers scale horizontally by default. D1 scales to 10GB per database.
  *   For >10GB user data, partition by creating additional D1 databases per project group.
  */
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Read The Account
+DESCRIPTION: The account, the ways in connected to it and the devices signed in to it. One person is one account, however they came in.
+```typescript
+// GET /api/auth/:projectId/account
+// Requires: Bearer access token. The optional `device` query names the device the request came from.
+const response = await fetch('https://your-worker.com/api/auth/PROJECT_ID/account?device=John%27s%20iPhone', {
+  headers: { Authorization: 'Bearer ' + accessToken },
+});
+
+const result = await response.json();
+// result: { success: true, data: {
+//   user: { id, email, emailVerified, displayName, status, createdAt },
+//   waysIn: [ { type: 'password', connected: true },
+//              { type: 'google', connected: true, detail: 'user@example.com' },
+//              { type: 'apple', connected: true, detail: 'relay@privaterelay.appleid.com' } ],
+//   devices: [ { id, deviceName, userAgent, lastUsedAt, createdAt, current } ],
+//   appleGrant: { status: 'none' | 'open' | 'ended' | 'not_configured', endedAt: null }
+// } }
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Set A First Password
+DESCRIPTION: Give a Google-only account a password, so the account has two ways in. Every other session ends; the session the request came from stays signed in.
+```typescript
+// POST /api/auth/:projectId/account/password
+// Requires: Bearer access token
+const response = await fetch('https://your-worker.com/api/auth/PROJECT_ID/account/password', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+  body: JSON.stringify({
+    newPassword: 'NewSecurePassword123!',
+    // currentPassword: required when the account already has one
+    // keepSessionToken: the refresh token of the session that stays signed in
+  }),
+});
+
+const result = await response.json();
+// result: { success: true, data: { user: { id, email, displayName } } }
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Change The Email Address
+DESCRIPTION: Step 1 of 2. Ask for a new sign-in address. The link goes to the new address and the old address is told. The sign-in name changes only when the link is used, and the history, the plan and the backup do not move.
+```typescript
+// POST /api/auth/:projectId/account/email
+// Requires: Bearer access token
+const response = await fetch('https://your-worker.com/api/auth/PROJECT_ID/account/email', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+  body: JSON.stringify({ newEmail: 'new@example.com' }),
+});
+
+const result = await response.json();
+// result: { success: true, data: { pendingEmail: 'new@example.com' } }
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Confirm The Email Address
+DESCRIPTION: Step 2 of 2. Use the token from the link to make the new address the sign-in name.
+```typescript
+// GET /api/auth/:projectId/account/email/confirm?token=TOKEN_FROM_EMAIL_URL
+// Requires: nothing; the link is clicked in a browser
+const response = await fetch(
+  'https://your-worker.com/api/auth/PROJECT_ID/account/email/confirm?token=' + encodeURIComponent(token)
+);
+
+const result = await response.json();
+// result: { success: true, data: { email: 'new@example.com' } }
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Disconnect A Way In
+DESCRIPTION: Remove a provider identity from the account. Refused when the account would be left with no way in: the guard counts every way in that would remain, the password and the other providers alike. When Apple is disconnected, the grant at Apple is ended first, if Apple allows it; the answer tells the member the truth either way.
+```typescript
+// POST /api/auth/:projectId/account/provider/disconnect
+// Requires: Bearer access token
+const response = await fetch('https://your-worker.com/api/auth/PROJECT_ID/account/provider/disconnect', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+  body: JSON.stringify({ provider: 'google' }),
+});
+
+const result = await response.json();
+// result: { success: true, data: { appleGrant: { status: 'none', endedAt: null } },
+//           message: 'google is no longer connected to this account' }
+//
+// With provider: 'apple' the message is one of:
+//   'Apple is no longer connected to this account, and the grant at Apple has ended.'
+//   'Apple is no longer connected to this account. The grant at Apple ends when you remove the app in your Apple account settings.'
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: End The Sessions
+DESCRIPTION: Sign one other device out, or every device out including this one.
+```typescript
+// POST /api/auth/:projectId/account/sessions/{sessionId}/end   — one other device
+// POST /api/auth/:projectId/account/sessions/end-all             — every device
+// Requires: Bearer access token
+const response = await fetch('https://your-worker.com/api/auth/PROJECT_ID/account/sessions/end-all', {
+  method: 'POST',
+  headers: { Authorization: 'Bearer ' + accessToken },
+});
+
+const result = await response.json();
+// result: { success: true, message: 'Every device is signed out' }
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Delete The Account
+DESCRIPTION: End every session and remove the identity. A record that the account existed stays, without the name, the address, the password or the connected identity.
+```typescript
+// DELETE /api/auth/:projectId/account
+// Requires: Bearer access token, and the password when the account has one
+const response = await fetch('https://your-worker.com/api/auth/PROJECT_ID/account', {
+  method: 'DELETE',
+  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+  body: JSON.stringify({ password: 'SecurePassword123!' }),
+});
+
+const result = await response.json();
+// result: { success: true, message: 'The account is deleted' }
 ```
 ----------------------------------------

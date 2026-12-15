@@ -1,13 +1,16 @@
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and } from 'drizzle-orm';
 import { projectOAuthProviders } from '../db/schema';
-import type { Env, OAuthProvider, CreateOAuthProviderData } from '../types';
+import type { Env, OAuthProvider, CreateOAuthProviderData, Project, User } from '../types';
 import { projectService } from './project-service';
 import { userService } from './user-service';
+import { providerIdentityService } from './provider-identity-service';
 import { jwtService } from './jwt-service';
 import { authService } from './auth-service';
-import { NotFoundError, BadRequestError } from '../utils/errors';
+import { AppError, NotFoundError, BadRequestError, AuthenticationError } from '../utils/errors';
+import { accountService } from './account-service';
 import { encrypt, decrypt } from '../utils/crypto';
+import { createOAuthProviderSchema } from '../utils/validation';
 import { generateOAuthState, generatePkcePair, isAllowedRedirectUri } from '../utils/oauth-security';
 
 /**
@@ -24,6 +27,12 @@ export class OAuthService {
     env: Env,
     data: CreateOAuthProviderData
   ): Promise<OAuthProvider> {
+    // Validate at the service boundary too: the admin configure route is an upsert.
+    // Empty endpoint strings and null are invalid; [] and {} explicitly clear
+    // scopes and additional configuration. Undefined always means omitted.
+    const parsed = createOAuthProviderSchema.safeParse(data);
+    if (!parsed.success) throw new BadRequestError('Invalid OAuth provider configuration');
+    data = { ...parsed.data, projectId: data.projectId };
     const db = drizzle(env.DB);
 
     // Verify project exists
@@ -50,6 +59,25 @@ export class OAuthService {
       )
       .get();
 
+    // Omitted fields preserve stored configuration. Recover endpoints lost by
+    // older credential updates using built-in defaults, without replacing any
+    // non-empty custom endpoint (including tenant-specific Microsoft URLs).
+    const endpoint = (incoming: string | undefined, stored: string | null | undefined, fallback: string) => {
+      if (incoming !== undefined) return incoming;
+      if (stored?.trim()) return stored;
+      return fallback || null;
+    };
+    const configuration = {
+      enabled: data.enabled ?? existing?.enabled ?? true,
+      authorizationUrl: endpoint(data.authorizationUrl, existing?.authorizationUrl, this.getDefaultAuthUrl(data.providerName)),
+      tokenUrl: endpoint(data.tokenUrl, existing?.tokenUrl, this.getDefaultTokenUrl(data.providerName)),
+      userInfoUrl: endpoint(data.userInfoUrl, existing?.userInfoUrl, this.getDefaultUserInfoUrl(data.providerName)),
+      scopes: data.scopes !== undefined ? JSON.stringify(data.scopes)
+        : existing ? existing.scopes : JSON.stringify(this.getDefaultScopes(data.providerName)),
+      additionalConfig: data.additionalConfig !== undefined ? JSON.stringify(data.additionalConfig)
+        : existing?.additionalConfig ?? null,
+    };
+
     if (existing) {
       // Update existing provider.
       // D1 does not reliably support Drizzle's .returning() clause, so we
@@ -57,14 +85,9 @@ export class OAuthService {
       await db
         .update(projectOAuthProviders)
         .set({
-          enabled: data.enabled !== undefined ? data.enabled : true,
+          ...configuration,
           clientId: data.clientId,
           clientSecret,
-          authorizationUrl: data.authorizationUrl || null,
-          tokenUrl: data.tokenUrl || null,
-          userInfoUrl: data.userInfoUrl || null,
-          scopes: data.scopes ? JSON.stringify(data.scopes) : null,
-          additionalConfig: data.additionalConfig ? JSON.stringify(data.additionalConfig) : null,
         })
         .where(eq(projectOAuthProviders.id, existing.id));
 
@@ -85,14 +108,9 @@ export class OAuthService {
       .values({
         projectId: data.projectId,
         providerName: data.providerName,
-        enabled: data.enabled !== undefined ? data.enabled : true,
+        ...configuration,
         clientId: data.clientId,
         clientSecret,
-        authorizationUrl: data.authorizationUrl || this.getDefaultAuthUrl(data.providerName),
-        tokenUrl: data.tokenUrl || this.getDefaultTokenUrl(data.providerName),
-        userInfoUrl: data.userInfoUrl || this.getDefaultUserInfoUrl(data.providerName),
-        scopes: data.scopes ? JSON.stringify(data.scopes) : JSON.stringify(this.getDefaultScopes(data.providerName)),
-        additionalConfig: data.additionalConfig ? JSON.stringify(data.additionalConfig) : null,
       });
 
     const created = await db
@@ -149,19 +167,43 @@ export class OAuthService {
     return `${provider.authorizationUrl}?${params.toString()}`;
   }
 
-  async startAuthorization(env: Env, projectId: string, providerName: string, redirectUri: string, browserSession: string): Promise<{ authUrl: string; state: string }> {
+  /**
+   * Start an authorization and keep its state for ten minutes.
+   *
+   * A state is for a sign-in, unless `linkUserId` is given: then it is for connecting the provider
+   * to that account, and only that account may finish it.
+   */
+  async startAuthorization(env: Env, projectId: string, providerName: string, redirectUri: string, browserSession: string, linkUserId?: string): Promise<{ authUrl: string; state: string }> {
     const project = await projectService.getProject(env, projectId);
     if (!project || !isAllowedRedirectUri(redirectUri, project.redirectUrls)) throw new BadRequestError('Redirect URI is not allowed');
     const state = generateOAuthState();
     const { codeVerifier, codeChallenge } = await generatePkcePair();
     const browserSessionHash = await this.hashBrowserSession(browserSession);
-    await env.DB.prepare('INSERT INTO oauth_authorization_states (state, project_id, provider_name, redirect_uri, browser_session_hash, code_verifier, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(state, projectId, providerName, redirectUri, browserSessionHash, codeVerifier, new Date(Date.now() + 600_000).toISOString()).run();
+    await env.DB.prepare('INSERT INTO oauth_authorization_states (state, project_id, provider_name, redirect_uri, browser_session_hash, code_verifier, expires_at, intent, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(state, projectId, providerName, redirectUri, browserSessionHash, codeVerifier, new Date(Date.now() + 600_000).toISOString(),
+        linkUserId ? 'link' : 'sign_in', linkUserId ?? null).run();
     return { authUrl: await this.getAuthUrl(env, projectId, providerName, redirectUri, state, codeChallenge), state };
   }
 
+  /**
+   * Take a link state: one issued to this account, for this provider and redirect, unused and in
+   * time. A sign-in state is never accepted here.
+   *
+   * @returns The PKCE verifier of the state
+   */
+  async consumeLinkAuthorization(env: Env, projectId: string, providerName: string, redirectUri: string, state: string, userId: string): Promise<string> {
+    const invalid = () => new AppError(400, 'This connection request is not valid or has expired. Start again.', 'INVALID_STATE');
+    const record = await env.DB.prepare("SELECT code_verifier, expires_at FROM oauth_authorization_states WHERE state = ? AND project_id = ? AND provider_name = ? AND redirect_uri = ? AND intent = 'link' AND user_id = ? AND used_at IS NULL")
+      .bind(state, projectId, providerName, redirectUri, userId).first<{ code_verifier: string; expires_at: string }>();
+    if (!record || new Date(record.expires_at).getTime() < Date.now()) throw invalid();
+    const consumed = await env.DB.prepare('UPDATE oauth_authorization_states SET used_at = CURRENT_TIMESTAMP WHERE state = ? AND used_at IS NULL').bind(state).run();
+    if ((consumed.meta?.changes || 0) !== 1) throw invalid();
+    return record.code_verifier;
+  }
+
   async consumeAuthorization(env: Env, projectId: string, providerName: string, redirectUri: string, state: string, browserSession: string): Promise<string> {
-    const record = await env.DB.prepare('SELECT code_verifier, browser_session_hash, expires_at FROM oauth_authorization_states WHERE state = ? AND project_id = ? AND provider_name = ? AND redirect_uri = ? AND used_at IS NULL')
+    // Only a sign-in state signs in; a link state belongs to the account that started it.
+    const record = await env.DB.prepare("SELECT code_verifier, browser_session_hash, expires_at FROM oauth_authorization_states WHERE state = ? AND project_id = ? AND provider_name = ? AND redirect_uri = ? AND intent = 'sign_in' AND used_at IS NULL")
       .bind(state, projectId, providerName, redirectUri).first<{ code_verifier: string; browser_session_hash: string; expires_at: string }>();
     if (!record || new Date(record.expires_at).getTime() < Date.now() || record.browser_session_hash !== await this.hashBrowserSession(browserSession)) {
       throw new BadRequestError('Invalid or expired OAuth state');
@@ -186,13 +228,96 @@ export class OAuthService {
     providerName: string,
     code: string,
     redirectUri: string,
-    codeVerifier: string
-  ): Promise<{ user: any; accessToken: string; refreshToken: string }> {
-    const provider = await this.getProvider(env, projectId, providerName);
+    codeVerifier: string,
+    deviceName?: string
+  ): Promise<{ user: any; accessToken: string; refreshToken: string; accountCreated: boolean }> {
     const project = await projectService.getProject(env, projectId);
     if (!project) {
       throw new NotFoundError('Project not found');
     }
+    const { userInfo, email, displayName, providerId, emailVerified } =
+      await this.exchangeCode(env, project, providerName, code, redirectUri, codeVerifier);
+
+    // Check if user exists with this OAuth identity
+    let user = await providerIdentityService.findUserByProvider(
+      env,
+      projectId,
+      project.userTableName,
+      providerName,
+      providerId,
+    );
+
+    // True when this sign-in opened a new account; the app says so.
+    let accountCreated = false;
+
+    if (!user) {
+      // Check if user exists with this email
+      user = await userService.getUserByEmail(env, project.userTableName, email);
+
+      if (user) {
+        if (!emailVerified) {
+          throw new BadRequestError('Email already registered. Please login with password first.');
+        }
+        // The address belongs to an account that never confirmed it, so anyone may have registered
+        // it. Nothing is linked, as for Apple; the member signs in with their password.
+        if (!user.emailVerified) {
+          throw new AuthenticationError(
+            'This address is not confirmed yet. Sign in with your password, confirm your address, then connect Google from your account screen.'
+          );
+        }
+        // An account that is not active must not collect a new way in.
+        if (user.status && user.status !== 'active') {
+          throw new AuthenticationError('Account is not active');
+        }
+        // Link this sign-in to the existing account, whatever else that account already has. The
+        // password and the other way in stay as they are.
+        user = await userService.updateUser(env, project.userTableName, user.id, {
+          emailVerified: true,
+        } as any);
+        // A provider account that was deleted and made again keeps the same address and gets a new
+        // id, so the account's old identity of this provider is replaced, as it always was.
+        await providerIdentityService.link(env, projectId, user.id, providerName, providerId, {
+          email,
+          emailVerified,
+          rawUserData: JSON.stringify(userInfo),
+        }, true);
+      } else {
+        // Create new user
+        user = await userService.createUser(env, project.userTableName, {
+          email,
+          password: '', // No password for OAuth users
+          displayName,
+        });
+        if (emailVerified) user = await userService.updateUser(env, project.userTableName, user.id, { emailVerified: true } as any);
+        await providerIdentityService.link(env, projectId, user.id, providerName, providerId, {
+          email,
+          emailVerified,
+          rawUserData: JSON.stringify(userInfo),
+        });
+        accountCreated = true;
+      }
+    }
+    if (user.status && user.status !== 'active') throw new BadRequestError('Account is not active');
+
+    // Generate the same persisted, rotating refresh token used by password login.
+    const jwtAccessToken = await jwtService.generateAccessToken(project, user.id, user.email);
+    const refreshToken = await authService.issueRefreshToken(env, projectId, user.id, deviceName);
+
+    return { user, accessToken: jwtAccessToken, refreshToken, accountCreated };
+  }
+
+  /**
+   * Exchange an authorization code at the provider and read who the person is.
+   */
+  private async exchangeCode(
+    env: Env,
+    project: Project,
+    providerName: string,
+    code: string,
+    redirectUri: string,
+    codeVerifier: string,
+  ): Promise<{ userInfo: any; email: string; displayName: string; providerId: string; emailVerified: boolean }> {
+    const provider = await this.getProvider(env, project.id, providerName);
     if (!isAllowedRedirectUri(redirectUri, project.redirectUrls)) {
       throw new BadRequestError('Redirect URI is not allowed');
     }
@@ -222,7 +347,12 @@ export class OAuthService {
     });
 
     if (!tokenResponse.ok) {
-      throw new BadRequestError('Failed to exchange authorization code');
+      // The provider's OAuth error code (for example invalid_client for a wrong secret, invalid_grant for an expired
+      // or reused code) is the only way to tell configuration from user problems. It carries no secret or token.
+      const body = await tokenResponse.json().catch(() => ({})) as { error?: unknown };
+      const reason = typeof body.error === 'string' && /^[a-z_]{1,40}$/.test(body.error) ? body.error : `http_${tokenResponse.status}`;
+      console.error(JSON.stringify({ event: 'oauth_code_exchange_failed', projectId: project.id, provider: providerName, reason }));
+      throw new BadRequestError(`Failed to exchange authorization code (${reason})`);
     }
 
     const tokenData = await tokenResponse.json() as any;
@@ -248,35 +378,34 @@ export class OAuthService {
       throw new BadRequestError('Could not extract email from OAuth provider');
     }
 
-    // Check if user exists with this OAuth identity
-    let user = await userService.getUserByOAuth(env, project.userTableName, providerName, providerId);
+    // Google reports `verified_email` (v2 userinfo) or `email_verified` (OpenID). Only a provider-verified email may
+    // reach an existing account, the same rule as Sign in with Apple.
+    const emailVerified = userInfo.verified_email === true || userInfo.email_verified === true;
 
-    if (!user) {
-      // Check if user exists with this email
-      user = await userService.getUserByEmail(env, project.userTableName, email);
+    return { userInfo, email, displayName, providerId, emailVerified };
+  }
 
-      if (user) {
-        // Link OAuth to existing user (simplified - would need more logic in production)
-        // For now, just return error
-        throw new BadRequestError('Email already registered. Please login with password first.');
-      }
-
-      // Create new user
-      user = await userService.createUser(env, project.userTableName, {
-        email,
-        password: '', // No password for OAuth users
-        displayName,
-        oauthProvider: providerName,
-        oauthProviderUserId: providerId,
-        oauthRawUserData: JSON.stringify(userInfo),
-      });
-    }
-
-    // Generate the same persisted, rotating refresh token used by password login.
-    const jwtAccessToken = await jwtService.generateAccessToken(project, user.id, user.email);
-    const refreshToken = await authService.issueRefreshToken(env, projectId, user.id);
-
-    return { user, accessToken: jwtAccessToken, refreshToken };
+  /**
+   * Connect the provider identity behind an authorization code to the account that is signed in.
+   * The state was already taken for this account. No session is made and no account is opened.
+   */
+  async linkProvider(
+    env: Env,
+    project: Project,
+    user: User,
+    providerName: 'google',
+    code: string,
+    redirectUri: string,
+    codeVerifier: string,
+  ): Promise<{ alreadyConnected: boolean }> {
+    const { userInfo, email, providerId, emailVerified } =
+      await this.exchangeCode(env, project, providerName, code, redirectUri, codeVerifier);
+    if (!providerId) throw new BadRequestError('The provider did not say who signed in');
+    return accountService.connectProvider(env, project, user, providerName, providerId, {
+      email: email ? email.toLowerCase() : null,
+      emailVerified,
+      rawUserData: JSON.stringify(userInfo),
+    });
   }
 
   private async hashBrowserSession(session: string): Promise<string> {

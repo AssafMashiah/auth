@@ -1,3 +1,4 @@
+import { checkAccessSession } from '../services/access-revocation';
 import { Context, Next } from 'hono';
 import type { Env, Variables } from '../types';
 import { jwtService } from '../services/jwt-service';
@@ -31,6 +32,7 @@ export async function authMiddleware(c: Context<{ Bindings: Env; Variables: Vari
 
   // Verify token
   const payload = await jwtService.verifyAccessToken(token, project.jwtSecret, project.jwtAlgorithm);
+  await checkAccessSession(c.env, projectId, payload);
 
   // Get user. getUserById filters out status='deleted' (returns null),
   // so a missing row covers the deleted-user case -> 401 AuthenticationError.

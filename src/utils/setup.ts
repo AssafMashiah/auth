@@ -249,6 +249,9 @@ CREATE TABLE IF NOT EXISTS audit_logs (
         'suspicious_activity', 'rate_limit_triggered', 'account_locked',
         'email_confirmation_requested', 'email_confirmed', 'email_confirmation_failed',
         'password_reset_requested', 'password_reset_completed',
+        'email_changed', 'email_change_requested',
+        'apple_grant_ended', 'apple_grant_not_ended',
+        'account_event_email',
         'supabase_import_started', 'supabase_import_completed',
         'supabase_import_failed', 'supabase_import_batch_failed'
     )),
@@ -435,7 +438,7 @@ END;
 CREATE TABLE IF NOT EXISTS email_templates (
     id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
     project_id TEXT REFERENCES projects(id) ON DELETE CASCADE, -- NULL for system-wide
-    type TEXT NOT NULL CHECK (type IN ('welcome', 'confirmation', 'password_reset', 'magic_link', 'email_change', 'otp', 'invite')),
+    type TEXT NOT NULL CHECK (type IN ('welcome', 'confirmation', 'password_reset', 'magic_link', 'email_change', 'otp', 'invite', 'followup_member', 'followup_other', 'email_changed', 'address_changed', 'password_changed', 'sessions_ended', 'account_deleted')),
     subject TEXT NOT NULL,
     body_html TEXT NOT NULL,
     body_text TEXT,
@@ -459,7 +462,8 @@ INSERT OR IGNORE INTO email_templates (type, subject, body_html, body_text) VALU
 ('magic_link', 'Login to {{app_name}}', '<h1>Login</h1><p>Click <a href="{{action_url}}">here</a> to login.</p>', 'Login: {{action_url}}'),
 ('email_change', 'Verify new email', '<h1>Verify Email</h1><p>Click <a href="{{action_url}}">here</a> to verify.</p>', 'Verify Email: {{action_url}}'),
 ('otp', 'Your verification code', '<h1>Code: {{otp}}</h1>', 'Your code is: {{otp}}'),
-('invite', 'You''re invited to {{app_name}}', '<h1>You''re invited</h1><p>Click <a href="{{action_url}}">here</a> to accept your invitation.</p>', 'You''re invited to {{app_name}}. Accept: {{action_url}}');
+('invite', 'You''re invited to {{app_name}}', '<h1>You''re invited</h1><p>Click <a href="{{action_url}}">here</a> to accept your invitation.</p>', 'You''re invited to {{app_name}}. Accept: {{action_url}}'),
+('email_changed', 'Your {{app_name}} address changed', '<h1>Your address changed</h1><p>The address you sign in to {{app_name}} with is now {{new_email}}.</p><p>If this was not you, contact support.</p>', 'Your address changed. The address you sign in to {{app_name}} with is now {{new_email}}. If this was not you, contact support.');
 
 -- ============================================================
 -- ONE TIME TOKENS TABLE
@@ -500,6 +504,97 @@ CREATE TABLE IF NOT EXISTS admin_bootstrap_tokens (
     created_at INTEGER NOT NULL,
     used_at INTEGER
 );
+
+-- ============================================================
+-- PROVIDER IDENTITIES TABLE
+-- ============================================================
+-- One account, many ways in. The per-project user tables are dynamic, so the identities live in
+-- one shared table with a project_id column. This mirrors migrations/0005_provider_identities.sql.
+
+CREATE TABLE IF NOT EXISTS provider_identities (
+    id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    raw_user_data TEXT,
+    email TEXT,
+    email_verified INTEGER DEFAULT 0,
+    linked_at TEXT DEFAULT CURRENT_TIMESTAMP,
+
+    -- One provider id belongs to one account in one project.
+    UNIQUE(project_id, provider, provider_user_id),
+    -- One account holds one identity per provider.
+    UNIQUE(project_id, user_id, provider)
+);
+
+CREATE INDEX IF NOT EXISTS idx_provider_identities_lookup
+    ON provider_identities(project_id, provider, provider_user_id);
+
+CREATE INDEX IF NOT EXISTS idx_provider_identities_user
+    ON provider_identities(project_id, user_id);
+
+-- ============================================================
+-- USED NONCES TABLE
+-- ============================================================
+-- A sign-in nonce may be used once. Only its hash is kept.
+-- The table grows by one row per sign-in; rows older than the longest lifetime of an identity
+-- token have no use left and may be deleted from time to time.
+-- This mirrors migrations/0006_used_nonces.sql.
+
+CREATE TABLE IF NOT EXISTS used_nonces (
+    nonce_hash TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    used_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_used_nonces_used_at
+    ON used_nonces(used_at);
+
+-- ============================================================
+-- APPLE GRANTS TABLE
+-- ============================================================
+-- The grant at Apple: the refresh token the service holds for an Apple subject, and whether the
+-- grant is still open or was ended. One row per Apple subject in a project.
+-- This mirrors migrations/0007_apple_grants.sql.
+
+CREATE TABLE IF NOT EXISTS apple_grants (
+    id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    provider_sub TEXT NOT NULL,
+    -- The Apple refresh token, encrypted. Never the raw value.
+    refresh_token TEXT,
+    client_id TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    -- The moment Apple confirmed the revocation. Null until then.
+    ended_at TEXT,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'ended', 'not_configured')),
+    -- Why the grant is not ended, in words a member may read. Null when it is ended.
+    detail TEXT,
+
+    -- One Apple subject holds one grant in one project.
+    UNIQUE(project_id, provider_sub)
+);
+
+CREATE INDEX IF NOT EXISTS idx_apple_grants_user
+    ON apple_grants(project_id, user_id);
+
+-- ============================================================
+-- USED AUTHORIZATION CODES TABLE
+-- ============================================================
+-- An Apple authorization code may be used once. Only its hash is kept.
+-- This mirrors migrations/0007_apple_grants.sql.
+
+CREATE TABLE IF NOT EXISTS used_authorization_codes (
+    code_hash TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    used_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_used_authorization_codes_used_at
+    ON used_authorization_codes(used_at);
 `;
 
 export async function initializeDatabase(env: Env): Promise<void> {

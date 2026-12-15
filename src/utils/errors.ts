@@ -66,6 +66,17 @@ export class BadRequestError extends AppError {
 }
 
 /**
+ * The service cannot answer right now: something it needs is not configured or cannot be read.
+ * This is an outage of the service, not a refusal of the request: the caller may come back.
+ */
+export class ServiceUnavailableError extends AppError {
+  constructor(message = 'Service unavailable') {
+    super(503, message, 'SERVICE_UNAVAILABLE');
+    this.name = 'ServiceUnavailableError';
+  }
+}
+
+/**
  * Format error for API response
  */
 export function formatError(error: Error | AppError) {

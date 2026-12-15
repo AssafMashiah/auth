@@ -56,6 +56,9 @@ export class EmailConfirmationService {
       eventType: 'email_confirmation_requested',
       eventStatus: 'success',
       userId,
+      // The row says which account and which action. The address of a member stays in the row of
+      // the confirmation: it is the record of the confirmation, and the scrub of a deleted account
+      // takes it out again.
       eventData: { email },
     });
 
@@ -132,6 +135,9 @@ export class EmailConfirmationService {
       eventType: 'email_confirmed',
       eventStatus: 'success',
       userId,
+      // The row says which account and which action. The address of a member stays in the row of
+      // the confirmation: it is the record of the confirmation, and the scrub of a deleted account
+      // takes it out again.
       eventData: { email },
     });
 

@@ -1,9 +1,10 @@
-import { Hono } from 'hono';
+import { Context, Hono } from 'hono';
 import type { Env, Variables } from './types';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/error-handler';
 import { authMiddleware } from './middleware/auth';
 import { adminAuthMiddleware, requireRole } from './middleware/admin-auth';
+import { serviceAuthMiddleware } from './middleware/service-auth';
 
 // Services
 import { projectService } from './services/project-service';
@@ -11,13 +12,17 @@ import { authService } from './services/auth-service';
 import { adminAuthService } from './services/admin-auth-service';
 import { adminBootstrapService } from './services/admin-bootstrap-service';
 import { oauthService } from './services/oauth-service';
+import { appleService } from './services/apple-service';
+import { googleService } from './services/google-service';
 import { auditService } from './services/audit-service';
 import { userService } from './services/user-service';
+import { providerIdentityService } from './services/provider-identity-service';
 import { supabaseImportService } from './services/supabase-import-service';
 import { passwordResetService } from './services/password-reset-service';
 import { emailService } from './services/email-service';
 import { emailConfirmationService } from './services/email-confirmation-service';
 import { rateLimitService } from './services/rate-limit-service';
+import { accountService } from './services/account-service';
 import { SystemSettingsService } from './services/system-settings-service';
 import { EmailProviderService } from './services/email-provider-service';
 import { EmailTemplateService } from './services/email-template-service';
@@ -26,6 +31,7 @@ import {
   formatUserDetailRow,
   changeUserStatus,
   initiateAdminPasswordReset,
+  resendVerificationEmail,
 } from './services/admin-user-service';
 
 // Validation
@@ -33,6 +39,8 @@ import {
   validate,
   registerSchema,
   loginSchema,
+  appleSignInSchema,
+  googleSignInSchema,
   createProjectSchema,
   adminLoginSchema,
   validateSupabaseCredentialsSchema,
@@ -40,11 +48,17 @@ import {
   getImportPreviewSchema,
   forgotPasswordSchema,
   completeAdminBootstrapSchema,
-  resetPasswordSchema
+  resetPasswordSchema,
+  setPasswordSchema,
+  changeEmailSchema,
+  disconnectProviderSchema,
+  linkGoogleSchema,
+  deleteAccountSchema,
+  serviceUserStatusSchema
 } from './utils/validation';
 import { getIpAddress, getUserAgent } from './utils/helpers';
 import { initializeDatabase } from './utils/setup';
-import { BadRequestError } from './utils/errors';
+import { BadRequestError, NotFoundError } from './utils/errors';
 import { createBootstrapToken, verifyBootstrapToken } from './utils/oauth-security';
 
 async function parseJsonBody(c: any): Promise<any> {
@@ -291,8 +305,8 @@ app.post('/api/admin/projects/:id/oauth', adminAuthMiddleware, requireRole('supe
   const body = await c.req.json();
 
   const provider = await oauthService.configureProvider(c.env, {
-    projectId,
     ...body,
+    projectId,
   });
 
   return c.json({
@@ -465,7 +479,14 @@ app.get('/api/admin/projects/:projectId/users', adminAuthMiddleware, async (c) =
   });
   const total = await userService.countUsers(c.env, project.userTableName, status, search);
 
-  const rows = users.map(formatUserListRow);
+  // The ways in of every member on the page, in one query.
+  const identities = await providerIdentityService.listForUsers(
+    c.env,
+    projectId,
+    users.map(user => user.id),
+  );
+
+  const rows = users.map(user => formatUserListRow(user, identities.get(user.id) ?? []));
 
   return c.json({
     success: true,
@@ -562,9 +583,10 @@ app.get('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, asy
     return c.json({ success: false, error: 'User not found' }, 404 as any);
   }
 
+  const identities = await providerIdentityService.list(c.env, projectId, userId);
   return c.json({
     success: true,
-    data: formatUserDetailRow(user),
+    data: formatUserDetailRow(user, identities),
   });
 });
 
@@ -639,96 +661,21 @@ app.post('/api/admin/projects/:projectId/users/:userId/resend-verification', adm
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
 
-  const ipAddress = getIpAddress(c.req.raw);
-  const userAgent = getUserAgent(c.req.raw);
+  // The same function backs the service's route, so the two behave the same way: the address is held
+  // to the same limit, and a confirmed address is refused the same way.
+  const outcome = await resendVerificationEmail(c.env, projectId, userId, {
+    ipAddress: getIpAddress(c.req.raw),
+    userAgent: getUserAgent(c.req.raw),
+  });
 
-  try {
-    // Check rate limiting for email resend
-    await rateLimitService.checkRateLimit(c.env, projectId, 'register', ipAddress, userId);
-
-    // Get project
-    const project = await projectService.getProject(c.env, projectId);
-    if (!project) {
-      return c.json({ success: false, error: 'Project not found' }, 404 as any);
-    }
-
-    // Get user
-    const user = await userService.getUserById(c.env, project.userTableName, userId);
-    if (!user) {
-      return c.json({ success: false, error: 'User not found' }, 404 as any);
-    }
-
-    // Check if email is already verified
-    if (user.emailVerified) {
-      return c.json({ success: false, error: 'Email is already verified' }, 400 as any);
-    }
-
-    // Create new confirmation token
-    const { token } = await emailConfirmationService.createConfirmationToken(
-      c.env,
-      projectId,
-      userId,
-      user.email
-    );
-
-    // Generate confirmation URL - prioritize project.siteUrl over env variable
-    const baseUrl = project.siteUrl || c.env.EMAIL_CONFIRMATION_BASE_URL;
-    if (!baseUrl) {
-      throw new Error('No siteUrl configured for project and no EMAIL_CONFIRMATION_BASE_URL env variable set');
-    }
-    const confirmationUrl = `${baseUrl}/confirm-email?token=${token}`;
-
-    // Send confirmation email
-    await emailService.sendConfirmationEmail(
-      c.env,
-      user.email,
-      project.name,
-      confirmationUrl,
-      projectId
-    );
-
-    // Record successful attempt
-    await rateLimitService.recordAttempt(
-      c.env,
-      projectId,
-      'register',
-      ipAddress,
-      userId,
-      true,
-      userId
-    );
-
-    // Log audit event
-    await auditService.logEvent(c.env, {
-      projectId,
-      eventType: 'email_confirmation_requested',
-      eventStatus: 'success',
-      userId,
-      ipAddress,
-      userAgent,
-      eventData: { email: user.email, action: 'resend' },
-    });
-
-    console.log('Verification email resent to:', user.email);
-
-    return c.json({
-      success: true,
-      message: 'Verification email sent successfully',
-    });
-  } catch (error: any) {
-    // Log audit event for failure
-    await auditService.logEvent(c.env, {
-      projectId,
-      eventType: 'email_confirmation_requested',
-      eventStatus: 'failure',
-      userId,
-      ipAddress,
-      userAgent,
-      eventData: { action: 'resend', error: error.message },
-    });
-
-    throw error;
+  if (!outcome.sent) {
+    return c.json({ success: false, error: 'Email is already verified' }, 400 as any);
   }
+
+  return c.json({
+    success: true,
+    message: 'Verification email sent successfully',
+  });
 });
 
 // ============================================================
@@ -1046,6 +993,69 @@ app.post('/api/auth/:projectId/login', async (c) => {
   });
 });
 
+// Sign in with Google: exchange a Google ID token (web or iPhone) for a session.
+app.post('/api/auth/:projectId/google', async (c) => {
+  const projectId = c.req.param('projectId');
+  const body = await parseJsonBody(c);
+  const data = validate(googleSignInSchema, body);
+  const ipAddress = getIpAddress(c.req.raw);
+
+  // The provider sign-in routes are held to the same limit as the password ones.
+  await rateLimitService.checkRateLimit(c.env, projectId, 'oauth', ipAddress);
+  try {
+    const result = await googleService.signIn(c.env, projectId, data, { deviceName: data.deviceName });
+    await rateLimitService.recordAttempt(
+      c.env, projectId, 'oauth', ipAddress, result.user.email, true, result.user.id
+    );
+    return c.json({
+      success: true,
+      data: {
+        user: { id: result.user.id, email: result.user.email, displayName: result.user.displayName },
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+      },
+    });
+  } catch (error) {
+    await rateLimitService.recordAttempt(
+      c.env, projectId, 'oauth', ipAddress, undefined, false, undefined,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+    throw error;
+  }
+});
+
+// Native Sign in with Apple: exchange Apple's identity token for a session.
+app.post('/api/auth/:projectId/apple', async (c) => {
+  const projectId = c.req.param('projectId');
+  const body = await parseJsonBody(c);
+  const data = validate(appleSignInSchema, body);
+  const ipAddress = getIpAddress(c.req.raw);
+
+  await rateLimitService.checkRateLimit(c.env, projectId, 'oauth', ipAddress);
+  try {
+    const result = await appleService.signIn(c.env, projectId, data, { deviceName: data.deviceName });
+    await rateLimitService.recordAttempt(
+      c.env, projectId, 'oauth', ipAddress, result.user.email, true, result.user.id
+    );
+    return c.json({
+      success: true,
+      data: {
+        user: { id: result.user.id, email: result.user.email, displayName: result.user.displayName },
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        // True when this sign-in opened a new account; the app says so.
+        accountCreated: result.accountCreated,
+      },
+    });
+  } catch (error) {
+    await rateLimitService.recordAttempt(
+      c.env, projectId, 'oauth', ipAddress, undefined, false, undefined,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+    throw error;
+  }
+});
+
 // Get current user
 app.get('/api/auth/:projectId/me', authMiddleware, async (c) => {
   const user = c.get('user');
@@ -1063,9 +1073,418 @@ app.get('/api/auth/:projectId/me', authMiddleware, async (c) => {
   });
 });
 
-// Refresh token
-app.post('/api/auth/:projectId/refresh', async (c) => {
+// ============================================================
+// ACCOUNT ROUTES (the member's own account)
+// ============================================================
+
+// The account, the ways in connected to it and the devices signed in to it.
+app.get('/api/auth/:projectId/account', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const device = c.req.query('device');
+
+  const summary = await accountService.summary(c.env, project, user, device);
+
+  return c.json({ success: true, data: summary });
+});
+
+// Set a first password, or change the one there is. The other devices are signed out; this one stays.
+app.post('/api/auth/:projectId/account/password', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const body = await parseJsonBody(c);
+  const data = validate(setPasswordSchema, body);
+
+  const result = await accountService.setPassword(c.env, project, user, data, {
+    ipAddress: getIpAddress(c.req.raw),
+    userAgent: getUserAgent(c.req.raw),
+  });
+
+  return c.json({
+    success: true,
+    data: {
+      user: { id: result.user.id, email: result.user.email, displayName: result.user.displayName },
+    },
+  });
+});
+
+// Ask for a new sign-in address. The name changes only when the link is used.
+app.post('/api/auth/:projectId/account/email', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const body = await parseJsonBody(c);
+  const data = validate(changeEmailSchema, body);
+
+  const result = await accountService.requestEmailChange(c.env, project, user, data.newEmail);
+
+  return c.json({
+    success: true,
+    data: { pendingEmail: result.pendingEmail },
+    message: 'A confirmation link is on its way to the new address',
+  });
+});
+
+// Apply the change the link carries. The link is clicked in a browser, so this route needs no access token.
+app.get('/api/auth/:projectId/account/email/confirm', async (c) => {
   const projectId = c.req.param('projectId');
+  const token = c.req.query('token');
+  if (!token) throw new BadRequestError('Confirmation token required');
+
+  const result = await accountService.confirmEmailChange(c.env, projectId, token);
+
+  return c.json({
+    success: true,
+    data: { email: result.email },
+    message: 'Your address has changed',
+  });
+});
+
+// Connect an Apple ID to the account that is signed in. Its address may differ from the account's.
+// Nothing is merged and nothing moves: an Apple ID that signs in to another account is refused.
+app.post('/api/auth/:projectId/account/link/apple', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const body = await parseJsonBody(c);
+  const data = validate(appleSignInSchema, body);
+  const ipAddress = getIpAddress(c.req.raw);
+
+  // The connecting routes are held to the same limit as the signing-in ones.
+  await rateLimitService.checkRateLimit(c.env, project.id, 'oauth', ipAddress, user.email);
+  try {
+    await appleService.link(c.env, project, user, data);
+  } catch (error) {
+    await rateLimitService.recordAttempt(
+      c.env, project.id, 'oauth', ipAddress, user.email, false, undefined,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+    throw error;
+  }
+  await rateLimitService.recordAttempt(c.env, project.id, 'oauth', ipAddress, user.email, true, user.id);
+  const summary = await accountService.summary(c.env, project, user, data.deviceName);
+
+  return c.json({ success: true, data: summary });
+});
+
+// Connect a Google account to the account that is signed in, with the code of an authorization
+// that was started with intent=link by this same account.
+app.post('/api/auth/:projectId/account/link/google', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const body = await parseJsonBody(c);
+  const data = validate(linkGoogleSchema, body);
+  const ipAddress = getIpAddress(c.req.raw);
+
+  await rateLimitService.checkRateLimit(c.env, project.id, 'oauth', ipAddress, user.email);
+  try {
+    const codeVerifier = await oauthService.consumeLinkAuthorization(
+      c.env, project.id, 'google', data.redirect_uri, data.state, user.id
+    );
+    await oauthService.linkProvider(c.env, project, user, 'google', data.code, data.redirect_uri, codeVerifier);
+  } catch (error) {
+    await rateLimitService.recordAttempt(
+      c.env, project.id, 'oauth', ipAddress, user.email, false, undefined,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+    throw error;
+  }
+  await rateLimitService.recordAttempt(c.env, project.id, 'oauth', ipAddress, user.email, true, user.id);
+  const summary = await accountService.summary(c.env, project, user);
+
+  return c.json({ success: true, data: summary });
+});
+
+// Remove a way in from the account.
+app.post('/api/auth/:projectId/account/provider/disconnect', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const body = await parseJsonBody(c);
+  const data = validate(disconnectProviderSchema, body);
+
+  const result = await accountService.disconnectProvider(c.env, project, user, data.provider);
+
+  // The grant at Apple is told as it stands: only an answer from Apple ends it.
+  const message = data.provider === 'apple'
+    ? (result.appleGrant.status === 'ended'
+      ? 'Apple is no longer connected to this account, and the grant at Apple has ended.'
+      : 'Apple is no longer connected to this account. The grant at Apple ends when you remove the app in your Apple account settings.')
+    : `${data.provider} is no longer connected to this account`;
+
+  return c.json({
+    success: true,
+    data: { appleGrant: result.appleGrant },
+    message,
+  });
+});
+
+// End one session: one other device.
+app.post('/api/auth/:projectId/account/sessions/:sessionId/end', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const sessionId = c.req.param('sessionId');
+
+  const ended = await authService.revokeSession(c.env, project.id, user.id, sessionId);
+  if (!ended) throw new BadRequestError('That device is not signed in to this account');
+
+  return c.json({ success: true, message: 'That device is signed out' });
+});
+
+// End every session, including this one. The member signs in again.
+app.post('/api/auth/:projectId/account/sessions/end-all', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+
+  await accountService.endAllSessions(c.env, project, user);
+
+  return c.json({ success: true, message: 'Every device is signed out' });
+});
+
+// Send the confirmation message again. The address is used for nothing else.
+app.post('/api/auth/:projectId/account/confirm-email', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+
+  await accountService.resendConfirmation(c.env, project, user);
+
+  return c.json({ success: true, message: 'The confirmation message is on its way' });
+});
+
+// Delete the account: the sign-in identity, the sessions and the cloud copy go.
+app.delete('/api/auth/:projectId/account', authMiddleware, async (c) => {
+  const project = c.get('project');
+  const user = c.get('user');
+  const body = await parseJsonBody(c);
+  const data = validate(deleteAccountSchema, body);
+
+  await accountService.deleteAccount(c.env, project, user, data);
+
+  return c.json({ success: true, message: 'The account is deleted' });
+});
+
+
+// ============================================================
+// SERVICE ACCOUNT ROUTES
+//
+// The admin console acts on one member account through the API service. It holds a token of the
+// project instead of the browser's session, so it never signs in as the member. The token belongs to
+// the project in the path, so a token of another project never reaches these accounts.
+// ============================================================
+
+/**
+ * The account the service acts on: the project of the path, and the account in it.
+ *
+ * A project that is not there, an account that is not there and an account that was deleted are the
+ * same answer: there is nothing to act on.
+ */
+async function serviceAccount(env: Env, projectId: string, userId: string) {
+  const project = await projectService.getProject(env, projectId);
+  if (!project) {
+    throw new NotFoundError('Project not found');
+  }
+
+  const user = await userService.getUserById(env, project.userTableName, userId);
+  if (!user) {
+    throw new NotFoundError('User not found');
+  }
+
+  return { project, user };
+}
+
+/**
+ * The record of one service action: who acted, on which account of which project, and why.
+ *
+ * The token, the hash and the password never come near it.
+ *
+ * A record that cannot be written never changes the answer the caller gets: an action that happened
+ * stays a success, and a refusal stays a refusal. The failure of the record is written down in the
+ * log of the Worker.
+ */
+async function recordServiceAction(
+  c: Context<{ Bindings: Env; Variables: Variables }>,
+  input: {
+    action: string;
+    projectId: string;
+    userId: string;
+    reason?: string;
+    eventStatus?: 'success' | 'failure';
+    /** What else the row says about the action, such as where the account came from and went. */
+    extra?: Record<string, unknown>;
+  }
+) {
+  try {
+    await auditService.logEvent(c.env, {
+      projectId: input.projectId,
+      eventType: 'admin_action',
+      eventStatus: input.eventStatus ?? 'success',
+      userId: input.userId,
+      ipAddress: getIpAddress(c.req.raw),
+      userAgent: getUserAgent(c.req.raw),
+      eventData: {
+        action: input.action,
+        actor: 'service',
+        projectId: input.projectId,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.extra ?? {}),
+      },
+    });
+  } catch (auditError) {
+    // The record is wanted, but the answer the caller gets matters more.
+    console.error('The service action could not be written down:', auditError);
+  }
+}
+
+/**
+ * One service action on one account.
+ *
+ * The action is recorded once, whether it went through or was refused: the row says who acted, on
+ * which account of which project, and why. A refusal is a failure of the action, not an outage of the
+ * service.
+ */
+async function withServiceRecord<T>(
+  c: Context<{ Bindings: Env; Variables: Variables }>,
+  input: { action: string; projectId: string; userId: string; reason?: string },
+  work: () => Promise<T>
+): Promise<T> {
+  try {
+    const result = await work();
+    await recordServiceAction(c, { ...input, eventStatus: 'success' });
+    return result;
+  } catch (error) {
+    await recordServiceAction(c, { ...input, eventStatus: 'failure' });
+    throw error;
+  }
+}
+
+// Suspend or restore one account of the project.
+app.patch('/api/auth/:projectId/service/users/:userId/status', serviceAuthMiddleware, async (c) => {
+  const projectId = c.req.param('projectId');
+  const userId = c.req.param('userId');
+
+  // The reason the console sent and where the account stood: both are written on the row of the
+  // call, whether the call went through or was refused.
+  let reason: string | undefined;
+  let from: string | undefined;
+  let to: string | undefined;
+
+  try {
+    const body = await parseJsonBody(c);
+    // The console sends the reason as it is: an empty reason is a reason, and it is never a refusal.
+    const data = validate(serviceUserStatusSchema, body);
+    reason = data.reason;
+    to = data.status;
+
+    const { project, user } = await serviceAccount(c.env, projectId, userId);
+    from = user.status;
+
+    // The change writes no row of its own: the route writes the one row of this call, so that one
+    // call never leaves two rows.
+    const row = await changeUserStatus(
+      c.env,
+      projectId,
+      project.userTableName,
+      userId,
+      { status: data.status, reason: data.reason },
+      {
+        actor: 'service',
+        ipAddress: getIpAddress(c.req.raw),
+        userAgent: getUserAgent(c.req.raw),
+        callerWritesTheRecord: true,
+      }
+    );
+
+    await recordServiceAction(c, {
+      action: 'user_status_changed',
+      projectId,
+      userId,
+      reason: data.reason,
+      eventStatus: 'success',
+      extra: { from, to },
+    });
+
+    return c.json({
+      success: true,
+      data: { userId: row.id, status: row.status, reason: data.reason },
+    });
+  } catch (error) {
+    // The call was refused: the record says so, and says nothing about the token.
+    await recordServiceAction(c, {
+      action: 'user_status_changed',
+      projectId,
+      userId,
+      reason,
+      eventStatus: 'failure',
+      extra: { from, to },
+    });
+    throw error;
+  }
+});
+
+// End every session of one account of the project.
+app.post('/api/auth/:projectId/service/users/:userId/sessions/end-all', serviceAuthMiddleware, async (c) => {
+  const projectId = c.req.param('projectId');
+  const userId = c.req.param('userId');
+
+  const result = await withServiceRecord(
+    c,
+    { action: 'sessions_ended', projectId, userId },
+    async () => {
+      const { project, user } = await serviceAccount(c.env, projectId, userId);
+      return accountService.endAllSessions(c.env, project, user, { actor: 'service' });
+    }
+  );
+
+  return c.json({
+    success: true,
+    data: { userId, sessionsEnded: result.ended, notified: result.notified },
+  });
+});
+
+// Send the confirmation message again, to one account of the project.
+app.post('/api/auth/:projectId/service/users/:userId/resend-verification', serviceAuthMiddleware, async (c) => {
+  const projectId = c.req.param('projectId');
+  const userId = c.req.param('userId');
+
+  const outcome = await withServiceRecord(
+    c,
+    { action: 'verification_resent', projectId, userId },
+    async () => {
+      const sent = await resendVerificationEmail(c.env, projectId, userId, {
+        ipAddress: getIpAddress(c.req.raw),
+        userAgent: getUserAgent(c.req.raw),
+      });
+      if (!sent.sent) {
+        // The address is confirmed already: there is nothing to confirm again.
+        throw new BadRequestError('Email is already verified');
+      }
+      return sent;
+    }
+  );
+
+  return c.json({
+    success: true,
+    data: { userId: outcome.userId, sent: true },
+  });
+});
+
+// Delete one account of the project: the account and its records go, and the record that it existed
+// stays without the name, the address and the connected identity.
+app.delete('/api/auth/:projectId/service/users/:userId', serviceAuthMiddleware, async (c) => {
+  const projectId = c.req.param('projectId');
+  const userId = c.req.param('userId');
+
+  await withServiceRecord(c, { action: 'account_deleted', projectId, userId }, async () => {
+    const { project, user } = await serviceAccount(c.env, projectId, userId);
+    // The account is told before its rows go, and the identity goes with them.
+    await accountService.removeAccount(c.env, project, user, 'service');
+  });
+
+  return c.json({
+    success: true,
+    data: { userId, deleted: true },
+  });
+});
+
+// Refresh token
+app.post('/api/auth/:projectId/refresh', async (c) => {  const projectId = c.req.param('projectId');
   const body = await parseJsonBody(c);
 
   const result = await authService.refreshToken(c.env, projectId, body.refreshToken);
@@ -1200,15 +1619,7 @@ app.post('/api/auth/:projectId/reset-password', async (c) => {
       data.newPassword
     );
 
-    // Log audit event
-    await auditService.logEvent(c.env, {
-      projectId,
-      eventType: 'password_reset_completed',
-      eventStatus: 'success',
-      ipAddress,
-      userAgent,
-    });
-
+    // The service records the successful reset with the user; only failures are recorded here.
     return c.json({
       success: true,
       message: 'Password has been reset successfully',
@@ -1310,12 +1721,36 @@ app.get('/api/auth/:projectId/oauth/:provider', async (c) => {
   const projectId = c.req.param('projectId');
   const provider = c.req.param('provider');
   const redirectUri = c.req.query('redirect_uri') || '';
+  const intent = c.req.query('intent');
+  if (intent !== undefined && intent !== 'sign_in' && intent !== 'link') throw new BadRequestError('Unknown intent');
+  // A link state is bound to the account that is signed in, so it needs the access token.
+  let linkUserId: string | undefined;
+  let linkUserEmail: string | undefined;
+  if (intent === 'link') {
+    if (provider !== 'google') throw new BadRequestError('Only Google can be connected this way');
+    await authMiddleware(c, async () => {});
+    linkUserId = c.get('user').id;
+    linkUserEmail = c.get('user').email;
+    // Starting a connection is held to the same limit as signing in.
+    await rateLimitService.checkRateLimit(c.env, projectId, 'oauth', getIpAddress(c.req.raw), linkUserEmail);
+  }
   let browserSession = cookieValue(c.req.raw, 'oauth_session');
   if (!browserSession) {
     browserSession = crypto.randomUUID();
     c.header('Set-Cookie', `oauth_session=${encodeURIComponent(browserSession)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`);
   }
-  const result = await oauthService.startAuthorization(c.env, projectId, provider, redirectUri, browserSession);
+  let result;
+  try {
+    result = await oauthService.startAuthorization(c.env, projectId, provider, redirectUri, browserSession, linkUserId);
+  } catch (error) {
+    if (intent === 'link') {
+      await rateLimitService.recordAttempt(
+        c.env, projectId, 'oauth', getIpAddress(c.req.raw), linkUserEmail, false, undefined,
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+    }
+    throw error;
+  }
   return c.json({ success: true, data: result });
 });
 
@@ -1329,7 +1764,7 @@ app.get('/api/auth/:projectId/oauth/:provider/callback', async (c) => {
   const browserSession = cookieValue(c.req.raw, 'oauth_session');
   if (!code || !state || !browserSession) return c.json({ success: false, error: 'Authorization code, state, and browser session are required' }, 400);
   const codeVerifier = await oauthService.consumeAuthorization(c.env, projectId, provider, redirectUri, state, browserSession);
-  const result = await oauthService.handleCallback(c.env, projectId, provider, code, redirectUri, codeVerifier);
+  const result = await oauthService.handleCallback(c.env, projectId, provider, code, redirectUri, codeVerifier, c.req.query('device_name') || undefined);
   c.header('Set-Cookie', 'oauth_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
   return c.json({
     success: true,
@@ -1337,6 +1772,8 @@ app.get('/api/auth/:projectId/oauth/:provider/callback', async (c) => {
       user: { id: result.user.id, email: result.user.email, displayName: result.user.displayName },
       accessToken: result.accessToken,
       refreshToken: result.refreshToken,
+      // The app says so when the sign-in opened a new account.
+      accountCreated: result.accountCreated,
     },
   });
 });
@@ -1346,3 +1783,4 @@ app.get('/api/auth/:projectId/oauth/:provider/callback', async (c) => {
 // ============================================================
 
 export default app;
+export { ProjectMail } from './project-mail';

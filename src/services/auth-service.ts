@@ -1,4 +1,5 @@
-import type { Env, RegisterData, LoginData, User, JWTPayload } from '../types';
+import { checkAccessSession } from './access-revocation';
+import type { Env, RegisterData, LoginData, User, JWTPayload, SessionSummary } from '../types';
 import { projectService } from './project-service';
 import { userService } from './user-service';
 import { jwtService } from './jwt-service';
@@ -63,7 +64,7 @@ export class AuthService {
         env,
         projectId,
         user.id,
-        { ipAddress, userAgent }
+        { ipAddress, userAgent, deviceName: data.deviceName }
       );
 
       // Record successful attempt
@@ -157,7 +158,7 @@ export class AuthService {
         env,
         projectId,
         user.id,
-        { ipAddress, userAgent }
+        { ipAddress, userAgent, deviceName: data.deviceName }
       );
 
       // Record successful attempt
@@ -214,11 +215,7 @@ export class AuthService {
 
     // Verify token
     const payload = await jwtService.verifyAccessToken(token, project.jwtSecret, project.jwtAlgorithm);
-
-    // Verify project ID matches
-    if (payload.projectId !== projectId) {
-      throw new AuthenticationError('Invalid token for this project');
-    }
+    await checkAccessSession(env, projectId, payload);
 
     // Get user
     const user = await userService.getUserById(env, project.userTableName, payload.sub);
@@ -334,8 +331,13 @@ export class AuthService {
   }
 
   /** Issue a persisted refresh token for a successful non-password authentication flow. */
-  async issueRefreshToken(env: Env, projectId: string, userId: string): Promise<string> {
-    return this.createRefreshToken(env, projectId, userId, {});
+  async issueRefreshToken(
+    env: Env,
+    projectId: string,
+    userId: string,
+    deviceName?: string
+  ): Promise<string> {
+    return this.createRefreshToken(env, projectId, userId, { deviceName });
   }
 
   /**
@@ -420,6 +422,17 @@ export class AuthService {
     projectId: string,
     userId: string
   ): Promise<void> {
+    if (projectId === 'calisthenics_care') {
+      // Commit refresh revocation and the access cutoff together, even with zero live refresh sessions.
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE refresh_tokens SET revoked = 1, revoked_at = ?, revoked_reason = 'all_tokens_revoked'
+          WHERE project_id = ? AND user_id = ? AND revoked = 0`).bind(getTimestamp(), projectId, userId),
+        env.DB.prepare(`INSERT INTO access_revocations (project_id, user_id, revoked_through)
+          VALUES (?, ?, unixepoch()) ON CONFLICT(project_id, user_id) DO UPDATE SET
+          revoked_through = max(revoked_through, excluded.revoked_through)`).bind(projectId, userId),
+      ]);
+      return;
+    }
     const db = drizzle(env.DB);
 
     await db
@@ -436,6 +449,115 @@ export class AuthService {
           eq(refreshTokens.revoked, false)
         )
       );
+  }
+
+  /**
+   * The sessions a member is signed in on: the devices, when each was last used and when it started.
+   *
+   * Only the sessions that are still live are returned; a revoked or expired one is gone.
+   */
+  async listSessions(
+    env: Env,
+    projectId: string,
+    userId: string
+  ): Promise<SessionSummary[]> {
+    const db = drizzle(env.DB);
+
+    const records = await db
+      .select()
+      .from(refreshTokens)
+      .where(
+        and(
+          eq(refreshTokens.projectId, projectId),
+          eq(refreshTokens.userId, userId),
+          eq(refreshTokens.revoked, false)
+        )
+      )
+      .all();
+
+    const now = Date.now();
+    return (records as unknown as SessionSummary[]).filter(
+      (session) => new Date(session.expiresAt).getTime() > now
+    );
+  }
+
+  /**
+   * End one session of a member, by its id. A session that belongs to another account is not touched.
+   */
+  async revokeSession(
+    env: Env,
+    projectId: string,
+    userId: string,
+    sessionId: string
+  ): Promise<boolean> {
+    const db = drizzle(env.DB);
+
+    const session = await db
+      .select()
+      .from(refreshTokens)
+      .where(
+        and(
+          eq(refreshTokens.projectId, projectId),
+          eq(refreshTokens.userId, userId),
+          eq(refreshTokens.id, sessionId)
+        )
+      )
+      .get();
+
+    if (!session) return false;
+
+    await this.revokeRefreshToken(env, session.id, 'ended_by_member');
+    return true;
+  }
+
+  /**
+   * End every session of a member except the one the request came from. The session that stays is named by its
+   * token; without one, every session ends.
+   *
+   * @returns How many sessions ended, how many were signed in before and how many are signed in after
+   */
+  async endOtherSessions(
+    env: Env,
+    projectId: string,
+    userId: string,
+    keepToken?: string
+  ): Promise<{ ended: number; signedInBefore: number; signedInAfter: number }> {
+    const db = drizzle(env.DB);
+    const keepHash = keepToken ? await hashToken(keepToken) : null;
+
+    const records = await db
+      .select()
+      .from(refreshTokens)
+      .where(
+        and(
+          eq(refreshTokens.projectId, projectId),
+          eq(refreshTokens.userId, userId),
+          eq(refreshTokens.revoked, false)
+        )
+      )
+      .all();
+
+    const now = Date.now();
+    const isSignedIn = (session: SessionSummary) => new Date(session.expiresAt).getTime() > now;
+
+    let ended = 0;
+    let signedInBefore = 0;
+    let signedInAfter = 0;
+
+    for (const session of records as unknown as SessionSummary[]) {
+      const signedIn = isSignedIn(session);
+      if (signedIn) signedInBefore += 1;
+
+      if (keepHash && session.tokenHash === keepHash) {
+        // The session that stays is only a session that is still signed in.
+        if (signedIn) signedInAfter += 1;
+        continue;
+      }
+      await this.revokeRefreshToken(env, session.id, 'ended_by_member');
+      ended += 1;
+    }
+
+    return { ended, signedInBefore, signedInAfter };
   }
 }
 

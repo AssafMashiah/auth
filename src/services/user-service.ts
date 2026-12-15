@@ -13,6 +13,12 @@ import { hashPassword } from '../utils/crypto';
  * interface (camelCase). Aliasing in SQL keeps the mapping in one
  * place and avoids the brittle `(row as any).snake_name || row.camelName`
  * shims scattered through callers.
+ *
+ * The provider identity is not here: it lives in the shared
+ * `provider_identities` table, so one account may hold several ways in.
+ * The old `oauth_provider`, `oauth_provider_user_id` and
+ * `oauth_raw_user_data` columns stay in the table DDL for now, are not
+ * written, and are not read.
  */
 const USER_COLUMNS = `
   id,
@@ -21,9 +27,6 @@ const USER_COLUMNS = `
   phone,
   phone_verified AS phoneVerified,
   password_hash AS passwordHash,
-  oauth_provider AS oauthProvider,
-  oauth_provider_user_id AS oauthProviderUserId,
-  oauth_raw_user_data AS oauthRawUserData,
   display_name AS displayName,
   avatar_url AS avatarUrl,
   metadata,
@@ -51,9 +54,10 @@ export class UserService {
   ): Promise<User | null> {
     const safeName = sanitizeTableName(tableName);
 
+    // The address is matched case-insensitively, so "A@x.com" and "a@x.com" are one account.
     const result = await env.DB.prepare(
-      `SELECT ${USER_COLUMNS} FROM ${safeName} WHERE email = ? AND status != 'deleted' LIMIT 1`
-    ).bind(email).first();
+      `SELECT ${USER_COLUMNS} FROM ${safeName} WHERE email = ? COLLATE NOCASE AND status != 'deleted' LIMIT 1`
+    ).bind(email.trim().toLowerCase()).first();
 
     return result as User | null;
   }
@@ -80,31 +84,6 @@ export class UserService {
   }
 
   /**
-   * Get user by OAuth provider info
-   * @param env - Environment bindings
-   * @param tableName - User table name
-   * @param provider - OAuth provider name
-   * @param providerUserId - Provider user ID
-   * @returns User or null
-   */
-  async getUserByOAuth(
-    env: Env,
-    tableName: string,
-    provider: string,
-    providerUserId: string
-  ): Promise<User | null> {
-    const safeName = sanitizeTableName(tableName);
-
-    const result = await env.DB.prepare(
-      `SELECT ${USER_COLUMNS} FROM ${safeName}
-       WHERE oauth_provider = ? AND oauth_provider_user_id = ? AND status != 'deleted'
-       LIMIT 1`
-    ).bind(provider, providerUserId).first();
-
-    return result as User | null;
-  }
-
-  /**
    * Create a new user in project-specific table
    * @param env - Environment bindings
    * @param tableName - User table name
@@ -116,9 +95,6 @@ export class UserService {
     tableName: string,
     data: RegisterData & {
       passwordHash?: string;
-      oauthProvider?: string;
-      oauthProviderUserId?: string;
-      oauthRawUserData?: string;
     }
   ): Promise<User> {
     const safeName = sanitizeTableName(tableName);
@@ -131,8 +107,8 @@ export class UserService {
 
     // Check if there's a deleted user with this email
     const deletedUser = await env.DB.prepare(
-      `SELECT 1 FROM ${safeName} WHERE email = ? AND status = 'deleted' LIMIT 1`
-    ).bind(data.email).first();
+      `SELECT 1 FROM ${safeName} WHERE email = ? COLLATE NOCASE AND status = 'deleted' LIMIT 1`
+    ).bind(data.email.trim().toLowerCase()).first();
 
     // If a deleted user exists, reactivate them instead of creating new
     if (deletedUser) {
@@ -148,11 +124,6 @@ export class UserService {
       if (data.passwordHash) {
         updates.passwordHash = data.passwordHash;
       }
-      if (data.oauthProvider) {
-        updates.oauthProvider = data.oauthProvider;
-        updates.oauthProviderUserId = data.oauthProviderUserId;
-        updates.oauthRawUserData = data.oauthRawUserData;
-      }
 
       return await this.updateUser(env, tableName, (deletedUser as any).id, updates);
     }
@@ -162,20 +133,16 @@ export class UserService {
 
     const params: any[] = [
       id,
-      data.email,
+      data.email.trim().toLowerCase(),
       data.passwordHash || null,
-      data.oauthProvider || null,
-      data.oauthProviderUserId || null,
-      data.oauthRawUserData || null,
       data.displayName || null,
     ];
 
     await env.DB.prepare(`
       INSERT INTO ${safeName} (
-        id, email, password_hash, oauth_provider, oauth_provider_user_id,
-        oauth_raw_user_data, display_name
+        id, email, password_hash, display_name
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?)
     `).bind(...params).run();
 
     const user = await this.getUserById(env, tableName, id);
@@ -209,8 +176,8 @@ export class UserService {
     if (updates.email !== undefined) {
       // Check if email is already taken by another user
       const existing = await env.DB.prepare(
-        `SELECT id FROM ${safeName} WHERE email = ? AND id != ? AND status != 'deleted' LIMIT 1`
-      ).bind(updates.email, userId).first();
+        `SELECT id FROM ${safeName} WHERE email = ? COLLATE NOCASE AND id != ? AND status != 'deleted' LIMIT 1`
+      ).bind(updates.email.trim().toLowerCase(), userId).first();
 
       if (existing) {
         throw new ConflictError('Email is already taken by another user');
@@ -310,6 +277,42 @@ export class UserService {
     await env.DB.prepare(
       `UPDATE ${safeName} SET status = 'deleted', updated_at = CURRENT_TIMESTAMP WHERE id = ?`
     ).bind(userId).run();
+  }
+
+  /**
+   * Remove the identity of an account and mark it deleted, keeping only the record that it existed.
+   *
+   * The name, the address, the password, the phone, the avatar and the connected identity all go.
+   * The address becomes a placeholder that says nothing about the member, so re-registering the
+   * same address opens an empty account. The phone goes with it: nulling it is safe for the index
+   * that holds one account per phone, and the row itself stays.
+   *
+   * The old `oauth_*` columns are emptied here as well: they are not written any more, but a
+   * backfilled account may still carry a copy of a provider identity in them, and a deleted
+   * account must not keep one.
+   *
+   * @param env - Environment bindings
+   * @param tableName - User table name
+   * @param userId - User ID
+   */
+  async removeIdentity(
+    env: Env,
+    tableName: string,
+    userId: string
+  ): Promise<void> {
+    const safeName = sanitizeTableName(tableName);
+    const user = await this.getUserById(env, tableName, userId);
+    if (!user) {
+      throw new NotFoundError('User not found');
+    }
+    await env.DB.prepare(
+      `UPDATE ${safeName}
+       SET email = ?, display_name = NULL, password_hash = NULL,
+           phone = NULL, avatar_url = NULL, metadata = NULL,
+           oauth_provider = NULL, oauth_provider_user_id = NULL, oauth_raw_user_data = NULL,
+           status = 'deleted', updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`
+    ).bind(`deleted-${userId}@deleted.invalid`, userId).run();
   }
 
   /**

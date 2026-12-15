@@ -59,6 +59,18 @@ export async function hashToken(token: string): Promise<string> {
 }
 
 /**
+ * Hash a value with SHA-256, as lowercase hex.
+ * The one hashing implementation of the service: the sign-in nonce and the Apple
+ * authorization code are hashed the same way.
+ * @param value - The value to hash
+ * @returns Hex encoded hash
+ */
+export async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
  * Simple encryption for OAuth secrets (AES-GCM)
  * Note: In production, use Cloudflare's encryption API or KV with encryption
  * @param text - Text to encrypt
