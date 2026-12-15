@@ -365,6 +365,21 @@ describe('Account routes', () => {
     expect(body.data.appleGrant).toEqual({ status: 'none', endedAt: null });
   });
 
+  it('keeps account responses private and exposes the same cutoff to the app backend', async () => {
+    insertUser();
+    token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+    const claims = await jwtService.verifyAccessToken(token, project.jwtSecret, project.jwtAlgorithm);
+    const read = () => request('GET', '/api/auth/calisthenics_care/account');
+    expect((await read()).headers.get('cache-control')).toContain('no-store');
+    const { CareSessions } = await import('../../src/index');
+    const service = new CareSessions({} as any, env);
+    expect(await service.accepts(claims.sub, claims.iat)).toBe(true);
+    expect((await request('POST', '/api/auth/calisthenics_care/account/sessions/end-all')).status).toBe(200);
+    expect(await service.accepts(claims.sub, claims.iat)).toBe(false);
+    expect(await service.accepts('another-user', claims.iat)).toBe(true);
+    for (let i = 0; i < 3; i++) expect((await read()).status).toBe(401);
+  });
+
   it('ends every session', async () => {
     insertUser();
     token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
