@@ -79,6 +79,10 @@ const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 // Global middleware
 app.use('*', corsMiddleware);
 app.onError(errorHandler);
+app.use('/api/auth/calisthenics_care/*', async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'private, no-store');
+});
 
 // Database initialization middleware
 let dbInitialized = false;
@@ -1784,3 +1788,5 @@ app.get('/api/auth/:projectId/oauth/:provider/callback', async (c) => {
 
 export default app;
 export { ProjectMail } from './project-mail';
+
+export { CareSessions } from './care-sessions';

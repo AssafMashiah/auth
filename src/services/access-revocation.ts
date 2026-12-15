@@ -7,8 +7,15 @@ export async function checkAccessSession(env: Env, projectId: string, claims: JW
   if (!Number.isSafeInteger(claims.iat) || claims.iat > Math.floor(Date.now() / 1000)) {
     throw new AuthenticationError('Invalid token timestamp');
   }
-  const revoked = await env.DB.prepare(
+  if (!await acceptsCareSession(env, claims.sub, claims.iat)) throw new AuthenticationError('Session ended');
+}
+
+// Shared with cc-api. Never use a profile cache or a potentially stale replica for authentication.
+export async function acceptsCareSession(env: Env, userId: string, issued: number): Promise<boolean> {
+  if (!userId || !Number.isSafeInteger(issued)) return false;
+  const db = env.DB.withSession ? env.DB.withSession('first-primary') : env.DB;
+  const revoked = await db.prepare(
     'SELECT 1 FROM access_revocations WHERE project_id = ? AND user_id = ? AND revoked_through >= ?'
-  ).bind(projectId, claims.sub, claims.iat).first();
-  if (revoked) throw new AuthenticationError('Session ended');
+  ).bind('calisthenics_care', userId, issued).first();
+  return !revoked;
 }
