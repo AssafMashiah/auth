@@ -1,3 +1,4 @@
+import { checkAccessSession } from './access-revocation';
 import type { Env, RegisterData, LoginData, User, JWTPayload, SessionSummary } from '../types';
 import { projectService } from './project-service';
 import { userService } from './user-service';
@@ -214,11 +215,7 @@ export class AuthService {
 
     // Verify token
     const payload = await jwtService.verifyAccessToken(token, project.jwtSecret, project.jwtAlgorithm);
-
-    // Verify project ID matches
-    if (payload.projectId !== projectId) {
-      throw new AuthenticationError('Invalid token for this project');
-    }
+    await checkAccessSession(env, projectId, payload);
 
     // Get user
     const user = await userService.getUserById(env, project.userTableName, payload.sub);
@@ -425,6 +422,17 @@ export class AuthService {
     projectId: string,
     userId: string
   ): Promise<void> {
+    if (projectId === 'calisthenics_care') {
+      // Commit refresh revocation and the access cutoff together, even with zero live refresh sessions.
+      await env.DB.batch([
+        env.DB.prepare(`UPDATE refresh_tokens SET revoked = 1, revoked_at = ?, revoked_reason = 'all_tokens_revoked'
+          WHERE project_id = ? AND user_id = ? AND revoked = 0`).bind(getTimestamp(), projectId, userId),
+        env.DB.prepare(`INSERT INTO access_revocations (project_id, user_id, revoked_through)
+          VALUES (?, ?, unixepoch()) ON CONFLICT(project_id, user_id) DO UPDATE SET
+          revoked_through = max(revoked_through, excluded.revoked_through)`).bind(projectId, userId),
+      ]);
+      return;
+    }
     const db = drizzle(env.DB);
 
     await db

@@ -378,6 +378,24 @@ describe('Account routes', () => {
     expect(response.status).toBe(200);
     const row = sqlite.prepare(`SELECT revoked FROM refresh_tokens WHERE id = 'session-1'`).get() as any;
     expect(row.revoked).toBe(1);
+    expect((await request('GET', '/api/auth/calisthenics_care/account')).status).toBe(401);
+    expect((await request('GET', '/api/auth/calisthenics_care/me')).status).toBe(401);
+  });
+
+  it('rejects an old bearer without a refresh row and accepts a later sign-in for the same member', async () => {
+    insertUser();
+    const previous = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+    token = previous;
+    expect((await request('POST', '/api/auth/calisthenics_care/account/sessions/end-all')).status).toBe(200);
+    expect((await request('GET', '/api/auth/calisthenics_care/account')).status).toBe(401);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 3000);
+      token = await jwtService.generateAccessToken(project, 'user-1', 'member@example.com');
+      expect((await request('GET', '/api/auth/calisthenics_care/account')).status).toBe(200);
+      token = previous;
+      expect((await request('GET', '/api/auth/calisthenics_care/account')).status).toBe(401);
+    } finally { vi.useRealTimers(); }
   });
 
   it('ends every session even when the row of the sign-out cannot be written', async () => {
