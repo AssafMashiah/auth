@@ -85,6 +85,11 @@ project from creation to deletion, and Claude Code connecting from another
 folder. A tool added afterwards was there on the next connection with the same
 token.
 
+Checked on the dev Worker the same day with a read-only token made on the API
+tokens page: 16 reading tools and no writing ones, the projects, and the guide.
+After revoking, the same token got a 401. Writing tools and a coding agent have
+not been tried there yet.
+
 Found on the way and fixed: `POST /api/admin/projects` accepted `siteUrl` and
 `redirectUrls` and did not store them.
 
