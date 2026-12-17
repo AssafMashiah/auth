@@ -23,6 +23,7 @@
     }
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "^2.5.0",
     "@supabase/supabase-js": "^2.97.0",
     "@types/nodemailer": "^7.0.10",
     "bcryptjs": "^3.0.3",
@@ -36,6 +37,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260227.0",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@types/bcryptjs": "^3.0.0",
     "@types/sanitize-html": "^2.16.1",
     "drizzle-kit": "^0.31.9",
