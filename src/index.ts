@@ -1,3 +1,4 @@
+import { sessionUser } from './utils/session-user';
 import { Context, Hono } from 'hono';
 import type { Env, Variables } from './types';
 import { corsMiddleware } from './middleware/cors';
@@ -964,11 +965,7 @@ app.post('/api/auth/:projectId/register', async (c) => {
   return c.json({
     success: true,
     data: {
-      user: {
-        id: result.user.id,
-        email: result.user.email,
-        displayName: result.user.displayName,
-      },
+      user: sessionUser(result.user),
       accessToken: result.accessToken,
       refreshToken: result.refreshToken,
     },
@@ -986,11 +983,7 @@ app.post('/api/auth/:projectId/login', async (c) => {
   return c.json({
     success: true,
     data: {
-      user: {
-        id: result.user.id,
-        email: result.user.email,
-        displayName: result.user.displayName,
-      },
+      user: sessionUser(result.user),
       accessToken: result.accessToken,
       refreshToken: result.refreshToken,
     },
@@ -1014,7 +1007,7 @@ app.post('/api/auth/:projectId/google', async (c) => {
     return c.json({
       success: true,
       data: {
-        user: { id: result.user.id, email: result.user.email, displayName: result.user.displayName },
+        user: sessionUser(result.user),
         accessToken: result.accessToken,
         refreshToken: result.refreshToken,
       },
@@ -1044,7 +1037,7 @@ app.post('/api/auth/:projectId/apple', async (c) => {
     return c.json({
       success: true,
       data: {
-        user: { id: result.user.id, email: result.user.email, displayName: result.user.displayName },
+        user: sessionUser(result.user),
         accessToken: result.accessToken,
         refreshToken: result.refreshToken,
         // True when this sign-in opened a new account; the app says so.
@@ -1107,7 +1100,7 @@ app.post('/api/auth/:projectId/account/password', authMiddleware, async (c) => {
   return c.json({
     success: true,
     data: {
-      user: { id: result.user.id, email: result.user.email, displayName: result.user.displayName },
+      user: sessionUser(result.user),
     },
   });
 });
@@ -1773,7 +1766,7 @@ app.get('/api/auth/:projectId/oauth/:provider/callback', async (c) => {
   return c.json({
     success: true,
     data: {
-      user: { id: result.user.id, email: result.user.email, displayName: result.user.displayName },
+      user: sessionUser(result.user),
       accessToken: result.accessToken,
       refreshToken: result.refreshToken,
       // The app says so when the sign-in opened a new account.

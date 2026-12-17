@@ -87,6 +87,12 @@ export const registerSchema = z.object({
     .regex(/[0-9]/, 'Password must contain at least one number'),
   displayName: z.string().min(1).max(100).optional(),
   deviceName: z.string().min(1).max(120).optional(),
+  firstName: z.string().trim().max(100).optional(),
+  lastName: z.string().trim().max(100).optional(),
+}).transform(({ firstName, lastName, ...data }) => {
+  const name = [firstName, lastName].filter(Boolean).join(' ');
+  if (!data.displayName && name) data.displayName = Array.from(name).slice(0, 100).join('').trimEnd();
+  return data;
 });
 
 export const loginSchema = z.object({

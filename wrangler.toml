@@ -78,6 +78,7 @@ name = "EMAIL"
 # stays in [env.production]/[env.dev] blocks (or as a secret).
 CLIENT_ORIGINS = "https://service.sharpthought.app,https://web.sharpthought.app,https://admin.sharpthought.app,https://www.sharpthought.app"
 # Native Sign in with Apple: identity-token audiences (bundle ids) per project.
+SHARP_THOUGHT_EMAIL_FROM = "no-reply@sharpthought.app"
 APPLE_AUDIENCES = '{"marginalia":["app.sharpthought.journal","app.sharpthought.journal.web"],"calisthenics_care":["app.sharpthought.health"]}'
 # Sign in with Apple: the credential the service needs to end a grant at Apple.
 # - APPLE_CLIENT_ID: the Services ID of the app (its bundle id). One value, or a JSON map of
