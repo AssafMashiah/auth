@@ -129,6 +129,8 @@ export interface CreateProjectData {
   environment?: 'development' | 'staging' | 'production';
   jwtExpirySeconds?: number;
   refreshTokenExpirySeconds?: number;
+  siteUrl?: string;
+  redirectUrls?: string[];
   createdBy?: string;
 }
 

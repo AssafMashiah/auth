@@ -1,5 +1,7 @@
 import { useEffect, useState, FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { Field, Notice, cn } from '../components/ui';
+import { SignedOutPage } from '../components/SignedOutPage';
 import { api } from '../lib/api';
 
 const GOOGLE_ERRORS: Record<string, string> = {
@@ -74,24 +76,16 @@ export default function Login({ onLogin }: LoginProps) {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-page">
-      <div className="card max-w-md w-full p-8">
-        <div className="text-center mb-8 flex flex-col items-center">
-          <img src="/admin/logo.svg" alt="Auth Service" className="h-24 w-auto mb-6 dark:hidden" />
-          <img src="/admin/logo_dark.svg" alt="Auth Service" className="h-24 w-auto mb-6 hidden dark:block" />
-          <h1 className="text-3xl font-bold text-text-primary mb-2">Auth Service Admin</h1>
-          <p className="text-text-secondary">Sign in to manage your authentication service</p>
-        </div>
+    <SignedOutPage>
+      <h1 className="display text-center text-2xl">Sign in to Auth</h1>
+      <p className="mt-1 text-center text-muted">Manage sign-in for all your projects.</p>
 
-        {error && (
-          <div className="bg-danger-bg border border-danger/20 text-danger-text px-4 py-3 rounded-md text-sm mb-6">
-            {error}
-          </div>
-        )}
+      <div className="mt-8 space-y-4">
+        {error && <Notice>{error}</Notice>}
 
         {options?.google && (
-          <a href="/api/admin/google/start" data-testid="google-login" className="btn btn-secondary w-full flex items-center justify-center">
-            <svg className="w-5 h-5 mr-3" viewBox="0 0 48 48" aria-hidden="true">
+          <a href="/api/admin/google/start" data-testid="google-login" className="btn h-11 w-full bg-surface">
+            <svg className="h-5 w-5" viewBox="0 0 48 48" aria-hidden="true">
               <path fill="#EA4335" d="M24 9.5c3.5 0 6.7 1.2 9.2 3.6l6.9-6.9C35.9 2.4 30.5 0 24 0 14.6 0 6.5 5.4 2.6 13.2l8 6.2C12.4 13.7 17.7 9.5 24 9.5z" />
               <path fill="#4285F4" d="M47 24.6c0-1.6-.2-3.1-.4-4.6H24v9h12.9c-.6 3-2.2 5.5-4.8 7.2l7.7 6C44.4 38 47 31.8 47 24.6z" />
               <path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-8-6.2C1 16.5 0 20.1 0 24s1 7.5 2.6 10.8l7.9-6.2z" />
@@ -101,65 +95,53 @@ export default function Login({ onLogin }: LoginProps) {
           </a>
         )}
 
-        {options?.google && options.password && (
-          <p className="text-center text-sm text-text-secondary my-6">or use your password</p>
-        )}
+        {options?.google && options.password && <p className="text-center text-xs text-muted">or use your password</p>}
 
         {options && !options.google && !options.password && (
-          <p className="text-center text-sm text-text-secondary">
-            No way to sign in is set up. Check the admin login settings of the Worker.
-          </p>
+          <Notice tone="warn">No way to sign in is set up. Check the admin login settings of the Worker.</Notice>
         )}
 
         {options?.password && (
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div>
-              <label htmlFor="email" className="block text-sm font-medium text-text-secondary mb-2">
-                Email
-              </label>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <Field label="Email">
               <input
                 id="email"
                 data-testid="email-input"
                 name="email"
                 type="email"
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="input w-full"
-                placeholder="you@example.com"
+                className="input"
                 required
-                autoFocus
+                autoFocus={!options.google}
               />
-            </div>
-
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-text-secondary mb-2">
-                Password
-              </label>
+            </Field>
+            <Field label="Password">
               <input
                 id="password"
                 data-testid="password-input"
                 name="password"
                 type="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="input w-full"
-                placeholder="••••••••"
+                className="input"
                 required
               />
-            </div>
-
+            </Field>
             <button
               id="login-submit"
               data-testid="login-submit"
               type="submit"
               disabled={loading}
-              className="btn btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed"
+              className={cn('btn w-full', !options.google && 'btn-primary')}
             >
-              {loading ? 'Signing in...' : 'Sign In'}
+              {loading ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
         )}
       </div>
-    </div>
+    </SignedOutPage>
   );
 }
