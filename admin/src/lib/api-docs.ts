@@ -160,11 +160,15 @@ export const apiEndpoints: APIEndpoint[] = [
         name: 'string (required) - lowercase, hyphens, underscores only',
         description: 'string (optional)',
         environment: 'string (optional) - development | staging | production',
+        siteUrl: 'string (optional) - used in the links of emails',
+        redirectUrls: 'string[] (optional) - where a link in an email may lead',
       },
       example: {
         name: 'my-app',
         description: 'My Application',
         environment: 'production',
+        siteUrl: 'https://myapp.com',
+        redirectUrls: ['https://myapp.com/verify-email'],
       },
     },
     responses: [

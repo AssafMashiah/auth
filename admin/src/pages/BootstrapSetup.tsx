@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { SignedOutPage } from '../components/SignedOutPage';
+import { Field, Notice } from '../components/ui';
 import { api } from '../lib/api';
 
 export default function BootstrapSetup() {
@@ -47,23 +49,27 @@ export default function BootstrapSetup() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-page p-6">
-      <form onSubmit={submit} className="card w-full max-w-md p-6 space-y-4">
-        <div>
-          <h1 className="text-2xl font-bold text-text-primary">Create initial super admin</h1>
-          <p className="text-text-secondary mt-2">This setup URL can be used once.</p>
-        </div>
-        {error && <p className="text-danger-text">{error}</p>}
-        <input className="input w-full" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        <input className="input w-full" type="text" placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
-        {needsPassword ? (
-          <input className="input w-full" type="password" placeholder="Choose a password (12+ characters)" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} required />
-        ) : (
-          <p className="text-sm text-text-secondary">Use the address of your Google account. You will sign in with Google.</p>
+    <SignedOutPage>
+      <h1 className="display text-center text-2xl">Create the first super admin</h1>
+      <p className="mt-1 text-center text-muted">This setup address works once.</p>
+      <form onSubmit={submit} className="mt-8 space-y-4">
+        {error && <Notice>{error}</Notice>}
+        <Field label="Email" hint={needsPassword ? undefined : 'The address of your Google account. You will sign in with Google.'}>
+          <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        </Field>
+        <Field label="Name">
+          <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
+        </Field>
+        {needsPassword && (
+          <Field label="Password" hint="At least 12 characters">
+            <input className="input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} required />
+          </Field>
         )}
-        <input className="input w-full" type="password" placeholder="Deployment bootstrap secret" value={bootstrapSecret} onChange={(e) => setBootstrapSecret(e.target.value)} required />
-        <button className="btn btn-primary w-full" disabled={submitting}>{submitting ? 'Creating…' : 'Create super admin'}</button>
+        <Field label="Bootstrap secret" hint="The one set when the service was deployed">
+          <input className="input" type="password" autoComplete="off" value={bootstrapSecret} onChange={(e) => setBootstrapSecret(e.target.value)} required />
+        </Field>
+        <button type="submit" className="btn btn-primary w-full" disabled={submitting}>{submitting ? 'Creating…' : 'Create super admin'}</button>
       </form>
-    </div>
+    </SignedOutPage>
   );
 }

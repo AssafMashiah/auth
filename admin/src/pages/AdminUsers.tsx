@@ -1,5 +1,10 @@
-import { useState, useEffect } from 'react';
+import { Plus, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { errorText, useFeedback } from '../components/feedback';
+import { Badge, Card, Dialog, DialogActions, EmptyState, Field, Loading, Notice, PageHeader, Toggle } from '../components/ui';
 import { api } from '../lib/api';
+import { storedAdmin } from '../lib/session';
+import { changedFields, humanize, storedTime } from '../lib/ui-logic';
 
 interface AdminUser {
   id: string;
@@ -16,690 +21,283 @@ interface LoginOptions {
   password: boolean;
 }
 
-export default function AdminUsers() {
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
-  const [options, setOptions] = useState<LoginOptions>({ google: false, password: true });
+const ROLES = [
+  { value: 'super_admin', label: 'Super admin', can: 'Can do everything, and manages the other admins' },
+  { value: 'admin', label: 'Admin', can: 'Manages projects and their users' },
+  { value: 'viewer', label: 'Viewer', can: 'Sees projects and users, changes nothing' },
+];
 
-  useEffect(() => {
-    loadUsers();
-    api.getLoginOptions().then((response) => setOptions(response.data!)).catch(() => {});
+/** The API's own rule for an admin password. */
+const MIN_PASSWORD = 12;
+
+export default function AdminUsers() {
+  const { toast, confirm } = useFeedback();
+  const [admins, setAdmins] = useState<AdminUser[] | null>(null);
+  const [error, setError] = useState('');
+  const [options, setOptions] = useState<LoginOptions>({ google: false, password: true });
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<AdminUser | null>(null);
+  const [changingPassword, setChangingPassword] = useState<AdminUser | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setAdmins((await api.getAdminUsers()).data ?? []);
+      setError('');
+    } catch (err) {
+      setError(errorText(err, 'The admins did not load'));
+    }
   }, []);
 
-  const loadUsers = async () => {
+  useEffect(() => {
+    load();
+    api.getLoginOptions().then((response) => setOptions(response.data!)).catch(() => {});
+  }, [load]);
+
+  const remove = async (admin: AdminUser) => {
+    const sure = await confirm({ title: 'Delete this admin?', body: `${admin.email} can no longer sign in here.`, action: 'Delete admin', danger: true });
+    if (!sure) return;
     try {
-      setLoading(true);
-      const response = await api.getAdminUsers();
-      const usersList = response.data || [];
-      setUsers(usersList);
+      await api.deleteAdminUser(admin.id);
+      toast('ok', `${admin.email} is deleted`);
+      load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load admin users');
-    } finally {
-      setLoading(false);
+      toast('error', errorText(err, 'The admin was not deleted'));
     }
   };
 
-  const handleDelete = async (id: string, email: string) => {
-    if (!confirm(`Are you sure you want to delete admin user "${email}"?`)) {
-      return;
-    }
-
-    try {
-      await api.deleteAdminUser(id);
-      await loadUsers();
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete admin user');
-    }
+  const finish = (message: string) => {
+    setCreating(false);
+    setEditing(null);
+    setChangingPassword(null);
+    toast('ok', message);
+    load();
   };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-text-secondary">Loading admin users...</div>
-      </div>
-    );
-  }
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-text-primary">Admin Users</h1>
-          <p className="text-text-secondary mt-1">Manage administrators who can access this admin panel</p>
-        </div>
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="btn btn-primary flex items-center"
-        >
-          <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-          </svg>
-          Create Admin
-        </button>
-      </div>
-
-      {error && (
-        <div className="bg-danger-bg border border-danger/20 text-danger-text px-4 py-3 rounded-md mb-6">
-          {error}
-        </div>
+    <>
+      <PageHeader
+        title="Admins"
+        description="The people who can sign in here."
+        actions={
+          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+            <Plus className="h-4 w-4" aria-hidden />
+            New admin
+          </button>
+        }
+      />
+      {error && <Notice>{error}</Notice>}
+      {!error && (
+        <Card flush>
+          {!admins ? (
+            <Loading />
+          ) : admins.length === 0 ? (
+            <EmptyState icon={ShieldCheck} title="No admins yet" />
+          ) : (
+            <table className="table">
+              <thead>
+                <tr><th>Admin</th><th>Role</th><th>Status</th>{options.google && <th>Google</th>}<th>Added</th><th><span className="sr-only">Actions</span></th></tr>
+              </thead>
+              <tbody>
+                {admins.map((admin) => (
+                  <tr key={admin.id}>
+                    <td>
+                      <p className="font-medium">{admin.displayName}</p>
+                      <p className="text-xs text-muted">{admin.email}</p>
+                    </td>
+                    <td><Badge tone={admin.role === 'super_admin' ? 'accent' : 'neutral'}>{humanize(admin.role)}</Badge></td>
+                    <td><Badge tone={admin.enabled ? 'ok' : 'neutral'}>{admin.enabled ? 'Active' : 'Off'}</Badge></td>
+                    {options.google && <td className="text-muted">{admin.googleLinked ? 'Linked' : 'Not yet'}</td>}
+                    <td className="whitespace-nowrap text-muted">{storedTime(admin.createdAt).toLocaleDateString()}</td>
+                    <td className="whitespace-nowrap text-right">
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(admin)}>Edit</button>
+                      <button type="button" className="btn btn-ghost btn-sm hover:text-danger" onClick={() => remove(admin)}>Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
       )}
 
-      <div className="card p-0 overflow-hidden">
-        {users.length === 0 ? (
-          <div className="p-12 text-center">
-            <div className="text-text-inactive mb-4">
-              <svg className="w-16 h-16 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
-              </svg>
-            </div>
-            <h3 className="text-lg font-medium text-text-primary mb-2">No admin users yet</h3>
-            <p className="text-text-secondary mb-6">Create your first admin user to get started</p>
-            <button onClick={() => setShowCreateModal(true)} className="btn btn-primary">
-              Create First Admin
-            </button>
-          </div>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Email</th>
-                <th>Display Name</th>
-                <th>Role</th>
-                <th>Status</th>
-                {options.google && <th>Google</th>}
-                <th>Created</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((user) => (
-                <tr key={user.id}>
-                  <td className="font-medium text-text-primary">{user.email}</td>
-                  <td className="text-text-secondary">{user.displayName}</td>
-                  <td>
-                    <span className="badge badge-info">
-                      {user.role}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`badge ${
-                      user.enabled
-                        ? 'badge-success'
-                        : 'badge-neutral'
-                    }`}>
-                      {user.enabled ? 'Active' : 'Disabled'}
-                    </span>
-                  </td>
-                  {options.google && (
-                    <td className="text-text-secondary">{user.googleLinked ? 'Linked' : 'Not yet'}</td>
-                  )}
-                  <td className="text-text-secondary">
-                    {new Date(user.createdAt).toLocaleDateString()}
-                  </td>
-                  <td>
-                    <div className="flex items-center space-x-2">
-                      <button
-                        onClick={() => setEditingUser(user)}
-                        className="text-primary hover:underline text-sm font-medium"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => handleDelete(user.id, user.email)}
-                        className="text-danger hover:underline text-sm font-medium"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {showCreateModal && (
-        <CreateAdminModal
-          options={options}
-          onClose={() => setShowCreateModal(false)}
-          onSuccess={() => {
-            setShowCreateModal(false);
-            loadUsers();
-          }}
+      {creating && <CreateAdminDialog options={options} onClose={() => setCreating(false)} onDone={() => finish('Admin added')} />}
+      {editing && (
+        <EditAdminDialog
+          admin={editing}
+          onClose={() => setEditing(null)}
+          onDone={() => finish('Admin saved')}
+          onChangePassword={options.password ? () => {
+            setChangingPassword(editing);
+            setEditing(null);
+          } : undefined}
         />
       )}
-
-      {editingUser && (
-        <EditAdminModal
-          options={options}
-          user={editingUser}
-          onClose={() => setEditingUser(null)}
-          onSuccess={() => {
-            setEditingUser(null);
-            loadUsers();
-          }}
-        />
-      )}
-    </div>
+      {changingPassword && <PasswordDialog admin={changingPassword} onClose={() => setChangingPassword(null)} onDone={() => finish('Password changed')} />}
+    </>
   );
 }
 
-interface CreateAdminModalProps {
-  options: LoginOptions;
-  onClose: () => void;
-  onSuccess: () => void;
+function RoleField({ role, onChange }: { role: string; onChange: (role: string) => void }) {
+  return (
+    <Field label="Role" hint={ROLES.find((r) => r.value === role)?.can}>
+      <select className="input" value={role} onChange={(e) => onChange(e.target.value)}>
+        {ROLES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+      </select>
+    </Field>
+  );
 }
 
-function CreateAdminModal({ options, onClose, onSuccess }: CreateAdminModalProps) {
+function CreateAdminDialog({ options, onClose, onDone }: { options: LoginOptions; onClose: () => void; onDone: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState('admin');
-  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
     setError('');
-    setLoading(true);
-
     try {
-      await api.createAdminUser({
-        email,
-        password: password || undefined,
-        displayName,
-        role,
-      });
-      onSuccess();
+      await api.createAdminUser({ email, password: password || undefined, displayName, role });
+      onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create admin user');
-      setLoading(false);
+      setError(errorText(err, 'The admin was not added'));
+      setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="card max-w-md w-full p-6">
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-bold text-text-primary">Create Admin User</h2>
-          <button onClick={onClose} className="text-text-inactive hover:text-text-secondary">
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {error && (
-            <div className="bg-danger-bg border border-danger/20 text-danger-text px-4 py-3 rounded-md text-sm">
-              {error}
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="email" className="block text-sm font-medium text-text-secondary mb-2">
-              Email <span className="text-danger">*</span>
-            </label>
-            <input
-              id="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="input"
-              required
-            />
-          </div>
-
-          {options.password ? (
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-text-secondary mb-2">
-                Password {!options.google && <span className="text-danger">*</span>}
-              </label>
-              <input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="input"
-                minLength={8}
-                required={!options.google}
-              />
-              <p className="text-xs text-text-subtle mt-1">{options.google ? 'Optional. Leave it empty for Google sign-in only.' : 'Minimum 8 characters'}</p>
-            </div>
-          ) : (
-            <p className="text-sm text-text-secondary">They sign in with the Google account of this address.</p>
-          )}
-
-          <div>
-            <label htmlFor="displayName" className="block text-sm font-medium text-text-secondary mb-2">
-              Display Name <span className="text-danger">*</span>
-            </label>
-            <input
-              id="displayName"
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="input"
-              required
-            />
-          </div>
-
-          <div>
-            <label htmlFor="role" className="block text-sm font-medium text-text-secondary mb-2">
-              Role <span className="text-danger">*</span>
-            </label>
-            <select
-              id="role"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              className="input"
-            >
-              <option value="admin">Admin</option>
-              <option value="super_admin">Super Admin</option>
-            </select>
-          </div>
-
-          <div className="flex items-center justify-end space-x-3 pt-4">
-            <button type="button" onClick={onClose} className="btn btn-secondary">
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="btn btn-primary"
-            >
-              {loading ? 'Creating...' : 'Create Admin'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <Dialog
+      title="New admin"
+      description={options.password ? undefined : 'They sign in with the Google account of this address.'}
+      onClose={onClose}
+    >
+      <form onSubmit={submit} className="space-y-4">
+        {error && <Notice>{error}</Notice>}
+        <Field label="Email" required>
+          <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+        </Field>
+        <Field label="Name" required>
+          <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
+        </Field>
+        {options.password && (
+          <Field
+            label="Password"
+            hint={options.google ? 'Leave it empty for Google sign-in only' : `At least ${MIN_PASSWORD} characters`}
+            required={!options.google}
+          >
+            <input className="input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={MIN_PASSWORD} required={!options.google} />
+          </Field>
+        )}
+        <RoleField role={role} onChange={setRole} />
+        <DialogActions>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Adding…' : 'Add admin'}</button>
+        </DialogActions>
+      </form>
+    </Dialog>
   );
 }
 
-interface EditAdminModalProps {
-  options: LoginOptions;
-  user: AdminUser;
+const editable = ({ email, displayName, role, enabled }: AdminUser) => ({ email, displayName, role, enabled });
+
+function EditAdminDialog({ admin, onClose, onDone, onChangePassword }: {
+  admin: AdminUser;
   onClose: () => void;
-  onSuccess: () => void;
-}
+  onDone: () => void;
+  /** Left out where password login is off. */
+  onChangePassword?: () => void;
+}) {
+  const [form, setForm] = useState(editable(admin));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const changes = changedFields(editable(admin), form);
 
-function EditAdminModal({ options, user, onClose, onSuccess }: EditAdminModalProps) {
-  const [email, setEmail] = useState(user.email);
-  const [displayName, setDisplayName] = useState(user.displayName);
-  const [role, setRole] = useState(user.role);
-  const [enabled, setEnabled] = useState(user.enabled);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [showPasswordModal, setShowPasswordModal] = useState(false);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setLoading(true);
-
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
     try {
-      const updates: any = {
-        displayName,
-        role,
-        enabled,
-      };
-
-      if (email !== user.email) {
-        updates.email = email;
+      await api.updateAdminUser(admin.id, changes);
+      // The menu shows who is signed in, so it needs to hear about a change to that admin.
+      const me = storedAdmin();
+      if (me.id === admin.id || me.email === admin.email) {
+        localStorage.setItem('admin_user', JSON.stringify({ ...me, ...changes }));
+        window.dispatchEvent(new Event('admin-user-updated'));
       }
-
-      await api.updateAdminUser(user.id, updates);
-
-
-
-      // Check if updating current user to update local state and UI
-      const currentUserStr = localStorage.getItem('admin_user');
-      if (currentUserStr) {
-        try {
-          const currentUser = JSON.parse(currentUserStr);
-          // Check by ID or email to ensure we catch the current user update
-          if (currentUser.id === user.id || currentUser.email === user.email) {
-            const updatedUser = { ...currentUser, ...updates };
-            // Ensure displayName is updated in the local storage object
-            updatedUser.displayName = updates.displayName || displayName;
-            
-            localStorage.setItem('admin_user', JSON.stringify(updatedUser));
-            
-            // Dispatch custom event with the new user data
-            const event = new CustomEvent('admin-user-updated', { detail: updatedUser });
-            window.dispatchEvent(event);
-          }
-        } catch (e) {
-          console.error('Failed to update local user state', e);
-        }
-      }
-
-      onSuccess();
+      onDone();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to update admin user",
-      );
-      setLoading(false);
+      setError(errorText(err, 'The admin was not saved'));
+      setSaving(false);
     }
   };
 
-  if (showPasswordModal) {
-    return (
-      <ChangePasswordModal
-        userId={user.id}
-        onClose={() => setShowPasswordModal(false)}
-        onSuccess={() => {
-          setShowPasswordModal(false);
-          // Optional: Show success message
-        }}
-      />
-    );
-  }
-
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="card max-w-md w-full p-6">
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-bold text-text-primary">
-            Edit Admin User
-          </h2>
-          <button
-            onClick={onClose}
-            className="text-text-inactive hover:text-text-secondary"
-          >
-            <svg
-              className="w-6 h-6"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {error && (
-            <div className="bg-danger-bg border border-danger/20 text-danger-text px-4 py-3 rounded-md text-sm">
-              {error}
-            </div>
-          )}
-
-          <div>
-            <label
-              htmlFor="editEmail"
-              className="block text-sm font-medium text-text-secondary mb-2"
-            >
-              Email <span className="text-danger">*</span>
-            </label>
-            <input
-              id="editEmail"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="input"
-              required
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="editDisplayName"
-              className="block text-sm font-medium text-text-secondary mb-2"
-            >
-              Display Name <span className="text-danger">*</span>
-            </label>
-            <input
-              id="editDisplayName"
-              type="text"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="input"
-              required
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="editRole"
-              className="block text-sm font-medium text-text-secondary mb-2"
-            >
-              Role <span className="text-danger">*</span>
-            </label>
-            <select
-              id="editRole"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              className="input"
-            >
-              <option value="admin">Admin</option>
-              <option value="super_admin">Super Admin</option>
-            </select>
-          </div>
-
-          <div className="flex items-center">
-            <input
-              type="checkbox"
-              id="editEnabled"
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-              className="h-4 w-4 text-primary focus:ring-primary border-input-border rounded"
-            />
-            <label
-              htmlFor="editEnabled"
-              className="ml-2 block text-sm text-text-secondary"
-            >
-              Account Enabled
-            </label>
-          </div>
-
-          <div className="flex items-center justify-end space-x-3 pt-4 border-t border-border">
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn btn-secondary"
-            >
-              Cancel
-            </button>
-            {options.password && (
-              <button
-                type="button"
-                onClick={() => setShowPasswordModal(true)}
-                className="btn btn-secondary"
-              >
-                Change Password
-              </button>
-            )}
-            <button
-              type="submit"
-              disabled={loading}
-              className="btn btn-primary"
-            >
-              {loading ? "Saving..." : "Save Changes"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <Dialog title="Edit admin" description={admin.email} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        {error && <Notice>{error}</Notice>}
+        <Field label="Email" required>
+          <input className="input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
+        </Field>
+        <Field label="Name" required>
+          <input className="input" value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} required />
+        </Field>
+        <RoleField role={form.role} onChange={(role) => setForm({ ...form, role })} />
+        <Toggle label="Can sign in" checked={form.enabled} onChange={(enabled) => setForm({ ...form, enabled })} />
+        <DialogActions>
+          {onChangePassword && <button type="button" className="btn mr-auto" onClick={onChangePassword}>Change password</button>}
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving || Object.keys(changes).length === 0}>{saving ? 'Saving…' : 'Save changes'}</button>
+        </DialogActions>
+      </form>
+    </Dialog>
   );
 }
 
-interface ChangePasswordModalProps {
-  userId: string;
-  onClose: () => void;
-  onSuccess: () => void;
-}
+function PasswordDialog({ admin, onClose, onDone }: { admin: AdminUser; onClose: () => void; onDone: () => void }) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
-function ChangePasswordModal({
-  userId,
-  onClose,
-  onSuccess,
-}: ChangePasswordModalProps) {
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setSuccessMessage("");
-
-    if (newPassword !== confirmPassword) {
-      setError("New passwords do not match");
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (newPassword !== again) {
+      setError('The two new passwords differ');
       return;
     }
-
-    if (newPassword.length < 8) {
-      setError("Password must be at least 8 characters long");
-      return;
-    }
-
-    setLoading(true);
-
+    setSaving(true);
+    setError('');
     try {
-      await api.changeAdminPassword(userId, {
-        currentPassword,
-        newPassword,
-      });
-      setSuccessMessage("Password changed successfully");
-      setTimeout(() => {
-        onSuccess();
-      }, 1500);
+      await api.changeAdminPassword(admin.id, { currentPassword, newPassword });
+      onDone();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to change password",
-      );
-    } finally {
-      setLoading(false);
+      setError(errorText(err, 'The password was not changed'));
+      setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="card max-w-md w-full p-6">
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-bold text-text-primary">
-            Change Password
-          </h2>
-          <button
-            onClick={onClose}
-            className="text-text-inactive hover:text-text-secondary"
-          >
-            <svg
-              className="w-6 h-6"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-6">
-          {error && (
-            <div className="bg-danger-bg border border-danger/20 text-danger-text px-4 py-3 rounded-md text-sm">
-              {error}
-            </div>
-          )}
-          {successMessage && (
-            <div className="bg-success-bg border border-success/20 text-success-text px-4 py-3 rounded-md text-sm">
-              {successMessage}
-            </div>
-          )}
-
-          <div>
-            <label
-              htmlFor="currentPassword"
-              className="block text-sm font-medium text-text-secondary mb-2"
-            >
-              Current Password <span className="text-danger">*</span>
-            </label>
-            <input
-              id="currentPassword"
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="input"
-              required
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="newPassword"
-              className="block text-sm font-medium text-text-secondary mb-2"
-            >
-              New Password <span className="text-danger">*</span>
-            </label>
-            <input
-              id="newPassword"
-              type="password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="input"
-              minLength={8}
-              required
-            />
-            <p className="text-xs text-text-subtle mt-1">
-              Minimum 8 characters
-            </p>
-          </div>
-
-          <div>
-            <label
-              htmlFor="confirmPassword"
-              className="block text-sm font-medium text-text-secondary mb-2"
-            >
-              Retype New Password <span className="text-danger">*</span>
-            </label>
-            <input
-              id="confirmPassword"
-              type="password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="input"
-              minLength={8}
-              required
-            />
-          </div>
-
-          <div className="flex items-center justify-end space-x-3 pt-4 border-t border-border">
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn btn-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={loading || !!successMessage}
-              className="btn btn-primary"
-            >
-              {loading ? "Changing..." : "Change Password"}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <Dialog title="Change password" description={admin.email} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        {error && <Notice>{error}</Notice>}
+        <Field label="Current password" required>
+          <input className="input" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required autoFocus />
+        </Field>
+        <Field label="New password" hint="At least 8 characters" required>
+          <input className="input" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} minLength={8} required />
+        </Field>
+        <Field label="New password again" required>
+          <input className="input" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} minLength={8} required />
+        </Field>
+        <DialogActions>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Changing…' : 'Change password'}</button>
+        </DialogActions>
+      </form>
+    </Dialog>
   );
 }

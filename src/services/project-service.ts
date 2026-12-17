@@ -59,6 +59,8 @@ export class ProjectService {
       jwtAlgorithm: 'HS256',
       jwtExpirySeconds: data.jwtExpirySeconds || 3600,
       refreshTokenExpirySeconds: data.refreshTokenExpirySeconds || 604800,
+      siteUrl: data.siteUrl || null,
+      redirectUrls: data.redirectUrls?.length ? JSON.stringify(data.redirectUrls) : null,
       enabled: true,
       userTableName: '', // Will update after creating table
       createdBy: adminUserId || null,
@@ -109,7 +111,7 @@ export class ProjectService {
         eventData: { userTableName, name: project.name },
       });
 
-      return { ...project, userTableName };
+      return (await this.getProject(env, project.id))!;
     } catch (error) {
       // Rollback: Delete project if user table creation failed
       await db.delete(projects).where(eq(projects.id, project.id));
