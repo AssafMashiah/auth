@@ -1,6 +1,6 @@
 import { sessionUser } from './utils/session-user';
 import { Context, Hono } from 'hono';
-import type { Env, Variables } from './types';
+import type { AdminUser, Env, Project, Variables } from './types';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/error-handler';
 import { authMiddleware } from './middleware/auth';
@@ -230,6 +230,16 @@ app.post('/api/admin/logout', adminAuthMiddleware, async (c) => {
   return c.json({ success: true, message: 'Logged out successfully' });
 });
 
+/** The roles that read the JWT secret of a project. It signs the tokens of the project's users. */
+const JWT_SECRET_ROLES: readonly AdminUser['role'][] = ['super_admin', 'admin'];
+
+/** A project as this admin may see it. */
+function projectFor(admin: AdminUser, project: Project): Omit<Project, 'jwtSecret'> & { jwtSecret?: string } {
+  if (JWT_SECRET_ROLES.includes(admin.role)) return project;
+  const { jwtSecret: _secret, ...view } = project;
+  return view;
+}
+
 // List projects
 app.get('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin', 'admin', 'viewer'), async (c) => {
   const environment = c.req.query('environment');
@@ -244,7 +254,7 @@ app.get('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin', '
 
   return c.json({
     success: true,
-    data: projects,
+    data: projects.map(project => projectFor(c.get('admin'), project)),
     total: projects.length,
   });
 });
@@ -259,7 +269,7 @@ app.post('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin'),
 
   return c.json({
     success: true,
-    data: project,
+    data: projectFor(admin, project),
     message: 'Project created successfully',
   });
 });
@@ -273,7 +283,7 @@ app.get('/api/admin/projects/:id', adminAuthMiddleware, requireRole('super_admin
     return c.json({ success: false, error: 'Project not found' }, 404);
   }
 
-  return c.json({ success: true, data: project });
+  return c.json({ success: true, data: projectFor(c.get('admin'), project) });
 });
 
 // Update project
@@ -286,7 +296,7 @@ app.put('/api/admin/projects/:id', adminAuthMiddleware, requireRole('super_admin
 
   return c.json({
     success: true,
-    data: project,
+    data: projectFor(admin, project),
     message: 'Project updated successfully',
   });
 });

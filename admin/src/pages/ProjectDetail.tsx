@@ -8,7 +8,8 @@ interface Project {
   description: string;
   environment: string;
   enabled: boolean;
-  jwtSecret: string;
+  // Absent when the admin's role may not read it
+  jwtSecret?: string;
   jwtExpiryMinutes: number;
   userTableName: string;
   siteUrl?: string;
@@ -411,23 +412,27 @@ function OverviewTab({
         <label className="block text-sm font-medium text-text-secondary mb-2">
           JWT Secret
         </label>
-        <div className="flex items-center space-x-2">
-          <input
-            type={showSecret ? 'text' : 'password'}
-            value={project.jwtSecret}
-            className="input bg-surface-hover flex-1"
-            disabled
-          />
-          <button
-            onClick={() => setShowSecret(!showSecret)}
-            className="btn btn-secondary"
-          >
-            {showSecret ? 'Hide' : 'Show'}
-          </button>
-          <button onClick={copySecret} className="btn btn-secondary">
-            Copy
-          </button>
-        </div>
+        {project.jwtSecret ? (
+          <div className="flex items-center space-x-2">
+            <input
+              type={showSecret ? 'text' : 'password'}
+              value={project.jwtSecret}
+              className="input bg-surface-hover flex-1"
+              disabled
+            />
+            <button
+              onClick={() => setShowSecret(!showSecret)}
+              className="btn btn-secondary"
+            >
+              {showSecret ? 'Hide' : 'Show'}
+            </button>
+            <button onClick={copySecret} className="btn btn-secondary">
+              Copy
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm text-text-secondary">Your role cannot view the JWT secret.</p>
+        )}
       </div>
 
       <div>
