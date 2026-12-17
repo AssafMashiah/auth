@@ -166,7 +166,7 @@ export const apiEndpoints: APIEndpoint[] = [
     method: 'GET',
     path: '/api/admin/projects/:id',
     title: 'Get Project',
-    description: 'Get details of a specific project',
+    description: 'Get details of a specific project. jwtSecret is left out for the viewer role',
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {
