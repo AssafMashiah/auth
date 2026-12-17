@@ -39,7 +39,7 @@
     "@types/bcryptjs": "^3.0.0",
     "@types/sanitize-html": "^2.16.1",
     "drizzle-kit": "^0.31.9",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vitest": "^4.1.12",
     "wrangler": "^4.172.0"
   }
