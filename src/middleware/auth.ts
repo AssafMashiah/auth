@@ -10,7 +10,7 @@ import { AuthenticationError, AuthorizationError } from '../utils/errors';
  * JWT Authentication Middleware
  * Verifies JWT token and attaches user to context
  */
-export async function authMiddleware(c: Context<{ Bindings: Env; Variables: Variables }>, next: Next) {
+export async function authMiddleware<Path extends string>(c: Context<{ Bindings: Env; Variables: Variables }, Path>, next: Next) {
   const authHeader = c.req.header('Authorization') || null;
   const token = jwtService.extractTokenFromHeader(authHeader);
 
@@ -59,7 +59,7 @@ export async function authMiddleware(c: Context<{ Bindings: Env; Variables: Vari
 /**
  * Optional auth middleware - doesn't throw if no token
  */
-export async function optionalAuthMiddleware(c: Context<{ Bindings: Env; Variables: Variables }>, next: Next) {
+export async function optionalAuthMiddleware<Path extends string>(c: Context<{ Bindings: Env; Variables: Variables }, Path>, next: Next) {
   try {
     await authMiddleware(c, next);
   } catch (error) {
