@@ -45,21 +45,43 @@ your apps are not affected.
    goes live, and the code needs that order.
 
    Merging to `main` also deploys production, because Cloudflare builds this
-   repository from GitHub. Check that its deploy command applies migrations
-   before you merge a branch that adds one.
+   repository from GitHub. Apply a new migration to the production database
+   before you merge the branch that adds it.
 
 The Google button shows once both values are set.
 
 ## Switch passwords off
 
-Do this after every admin you need has signed in with Google in production.
+Production has passwords off since 2026-12-17. The dev Worker still has them on.
 
-1. Set `ADMIN_PASSWORD_LOGIN = "off"` in `wrangler.toml`.
-2. Deploy.
+To switch them off somewhere else, wait until every admin you need has signed in
+with Google there:
+
+1. Find the apps that sign in to the admin API with a password, and name their
+   admins in the Worker secret `ADMIN_PASSWORD_SERVICE_ACCOUNTS`, separated by
+   commas. Do this first, or those apps stop working:
+
+   ```bash
+   wrangler secret put ADMIN_PASSWORD_SERVICE_ACCOUNTS
+   ```
+
+2. Set `ADMIN_PASSWORD_LOGIN = "off"` in `wrangler.toml`.
+3. Deploy.
 
 This closes password login and password changes, and hides the form. Stored
 passwords stay in the database, so the switch can be turned back. Sessions and
 API tokens that exist keep working.
+
+### Service accounts
+
+An app has no Google account to sign in with. An admin named in
+`ADMIN_PASSWORD_SERVICE_ACCOUNTS` keeps its password login. A wrong password for
+such an admin gets the same refusal as everybody else, so the answer does not
+give the address away. Keep the addresses out of this repository, which is
+public.
+
+An API token for one project is the safer replacement. Once no app needs a
+password, delete the secret and the exception is gone.
 
 ## If you cannot get in
 

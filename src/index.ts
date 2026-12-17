@@ -19,6 +19,7 @@ import {
   GoogleLoginRefused,
   isGoogleLoginConfigured,
   isPasswordLoginAllowed,
+  isPasswordServiceAccount,
 } from './services/admin-google-service';
 import { oauthService } from './services/oauth-service';
 import { appleService } from './services/apple-service';
@@ -78,7 +79,7 @@ import {
   projectView,
   restoreMaskedSecrets,
 } from './utils/admin-responses';
-import { AuthorizationError, BadRequestError, NotFoundError } from './utils/errors';
+import { AuthenticationError, AuthorizationError, BadRequestError, NotFoundError } from './utils/errors';
 import { createBootstrapToken, verifyBootstrapToken } from './utils/oauth-security';
 
 async function parseJsonBody(c: any): Promise<any> {
@@ -188,10 +189,10 @@ function setAdminSession(c: Context<{ Bindings: Env; Variables: Variables }>, se
   return csrfToken;
 }
 
+const passwordLoginOff = () => new AuthorizationError('Password login is switched off. Sign in with Google.');
+
 function assertPasswordLogin(env: Env): void {
-  if (!isPasswordLoginAllowed(env)) {
-    throw new AuthorizationError('Password login is switched off. Sign in with Google.');
-  }
+  if (!isPasswordLoginAllowed(env)) throw passwordLoginOff();
 }
 
 // The ways to sign in that the login page offers
@@ -251,20 +252,20 @@ app.get('/api/admin/google/callback', async (c) => {
 
 // Admin login
 app.post('/api/admin/login', async (c) => {
-  assertPasswordLogin(c.env);
   const body = await parseJsonBody(c);
   const data = validate(adminLoginSchema, body);
+  const open = isPasswordLoginAllowed(c.env);
+  if (!open && !isPasswordServiceAccount(c.env, data.email)) throw passwordLoginOff();
 
   const ipAddress = getIpAddress(c.req.raw);
   const userAgent = getUserAgent(c.req.raw);
 
-  const { sessionToken, admin } = await adminAuthService.adminLogin(
-    c.env,
-    data.email,
-    data.password,
-    ipAddress,
-    userAgent
-  );
+  const { sessionToken, admin } = await adminAuthService
+    .adminLogin(c.env, data.email, data.password, ipAddress, userAgent)
+    .catch((error) => {
+      // With passwords off, a wrong password must not give away which address is a service account.
+      throw !open && error instanceof AuthenticationError ? passwordLoginOff() : error;
+    });
 
   const csrfToken = setAdminSession(c, sessionToken);
 

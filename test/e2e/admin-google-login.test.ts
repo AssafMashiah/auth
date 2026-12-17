@@ -248,6 +248,40 @@ describe('admin sign-in with Google', () => {
       expect(options.data).toEqual({ google: true, password: false });
     });
 
+    describe('and a service account named', () => {
+      const login = (email: string, password = PASSWORD) => api.send('POST', '/login', { email, password }, {});
+      beforeEach(() => { env.ADMIN_PASSWORD_SERVICE_ACCOUNTS = ' other@example.com , PW@example.com '; });
+
+      it('lets that account in, with a session that works', async () => {
+        const response = await login('pw@example.com');
+        expect(response.status).toBe(200);
+        const cookies = response.headers.getSetCookie().map(value => value.split(';')[0]);
+        const read = await api.send('GET', '/projects', undefined, { Cookie: cookies.join('; ') });
+        expect(read.status).toBe(200);
+      });
+
+      it('keeps everybody else out, and says the same for a wrong password', async () => {
+        await insertAdmin(sqlite, 'someone', 'admin');
+        const stranger = await login('someone@example.com');
+        const wrong = await login('pw@example.com', 'not-the-password');
+        expect(stranger.status).toBe(403);
+        expect(wrong.status).toBe(403);
+        expect(await wrong.json()).toEqual(await stranger.json());
+      });
+
+      it('keeps the form hidden and password changes closed', async () => {
+        const options = (await (await api.send('GET', '/login-options', undefined, {})).json()) as any;
+        expect(options.data).toEqual({ google: true, password: false });
+        const change = { currentPassword: PASSWORD, newPassword: 'another-long-password' };
+        expect((await api.asSession('root', 'POST', '/users/root/change-password', change)).status).toBe(403);
+      });
+
+      it('names nobody when it is empty', async () => {
+        env.ADMIN_PASSWORD_SERVICE_ACCOUNTS = ' , ';
+        expect((await login('pw@example.com')).status).toBe(403);
+      });
+    });
+
     it('stores no password for a new admin', async () => {
       await api.asSession('root', 'POST', '/users', { email: 'q@example.com', password: PASSWORD, displayName: 'Q', role: 'admin' });
       env.ADMIN_PASSWORD_LOGIN = 'on';

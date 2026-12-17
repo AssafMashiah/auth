@@ -52,8 +52,7 @@ needs one means a deploy.
 
 ## Phase 1: credentials and safe responses
 
-Status: doing. Built and tested on branch `feat/admin-api-tokens`. On the dev
-Worker since 2026-12-17. Production is not deployed.
+Status: done. Live in production since 2026-12-17.
 
 Decided while building:
 
@@ -98,9 +97,9 @@ the same release that moves that page to the reveal route.
 
 ## Phase 2: Google-only login for the admin manager
 
-Status: doing. Built and tested on branch `feat/admin-api-tokens`. On the dev
-Worker since 2026-12-17. Production is not deployed, and no admin has signed in
-with Google yet. Setup steps are in
+Status: done. Live in production since 2026-12-17, and an admin has signed in
+with Google there. Passwords are off in production, except for service
+accounts. Setup steps are in
 [ADMIN-GOOGLE-LOGIN.md](ADMIN-GOOGLE-LOGIN.md).
 
 Decided while building:
@@ -133,6 +132,8 @@ their project offers today.
 - `ADMIN_PASSWORD_LOGIN = "off"` in the Worker configuration closes
   `POST /api/admin/login` and the password routes, and hides the form.
 - Switch it off only after you have signed in with Google in production.
+- `ADMIN_PASSWORD_SERVICE_ACCOUNTS` names the admins that apps sign in as. They
+  keep their password until the app uses an API token.
 - The way back in, if Google is unavailable or the client breaks, is to set it
   to `on` and deploy. That needs access to your Cloudflare account.
 

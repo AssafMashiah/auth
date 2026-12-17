@@ -10,6 +10,7 @@ export interface Env {
   ADMIN_GOOGLE_CLIENT_ID?: string; // The Google OAuth web client the admin manager signs in with
   ADMIN_GOOGLE_CLIENT_SECRET?: string; // Its secret (a Worker secret, never a var)
   ADMIN_PASSWORD_LOGIN?: string; // "off" closes password login for admins; anything else leaves it open
+  ADMIN_PASSWORD_SERVICE_ACCOUNTS?: string; // Comma-separated admin addresses that keep password login while it is "off" (a Worker secret)
   ADMIN_DOMAIN?: string;
   CLIENT_ORIGINS?: string; // Comma-separated exact-match origins allowed to call /api/auth/* with credentials (e.g. tenant web apps). Separate from ADMIN_DOMAIN.
   SENDGRID_API_KEY?: string;
