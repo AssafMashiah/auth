@@ -23,24 +23,24 @@
     }
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.97.0",
+    "@supabase/supabase-js": "^2.120.1",
     "@types/nodemailer": "^7.0.10",
     "bcryptjs": "^3.0.3",
-    "drizzle-orm": "^0.45.2",
+    "drizzle-orm": "^0.45.4",
     "hono": "^4.12.4",
-    "jose": "^6.1.3",
+    "jose": "^6.3.1",
     "nanoid": "^5.1.16",
     "nodemailer": "^8.0.9",
-    "sanitize-html": "^2.18.1",
-    "zod": "^4.6.6"
+    "sanitize-html": "^2.19.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260227.0",
     "@types/bcryptjs": "^3.0.0",
-    "@types/sanitize-html": "^2.16.1",
-    "drizzle-kit": "^0.31.9",
+    "@types/sanitize-html": "^2.16.2",
+    "drizzle-kit": "^0.31.11",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
-    "wrangler": "^4.172.0"
+    "wrangler": "^4.175.0"
   }
 }
