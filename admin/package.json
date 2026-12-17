@@ -20,7 +20,7 @@
     "autoprefixer": "^10.4.24",
     "postcss": "^8.5.23",
     "tailwindcss": "^4.2.0",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vite": "^7.3.8"
   }
 }
