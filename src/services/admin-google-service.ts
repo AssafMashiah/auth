@@ -49,6 +49,16 @@ export function isPasswordLoginAllowed(env: Env): boolean {
   return env.ADMIN_PASSWORD_LOGIN?.trim().toLowerCase() !== 'off';
 }
 
+/**
+ * Whether this address may sign in with a password while passwords are off for everybody else.
+ *
+ * An app that calls the admin API with a password has no Google account to sign in with.
+ */
+export function isPasswordServiceAccount(env: Env, email: string): boolean {
+  const accounts = (env.ADMIN_PASSWORD_SERVICE_ACCOUNTS ?? '').split(',').map(value => value.trim().toLowerCase());
+  return accounts.filter(Boolean).includes(email.trim().toLowerCase());
+}
+
 export class AdminGoogleService {
   /** Where to send the browser, and what it has to keep until it comes back. */
   async start(env: Env, redirectUri: string): Promise<{ url: string; cookie: string }> {
