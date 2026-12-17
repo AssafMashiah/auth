@@ -11,6 +11,7 @@ import ProjectDetail from './pages/ProjectDetail';
 import AdminUsers from './pages/AdminUsers';
 import AuditLogs from './pages/AuditLogs';
 import ApiDocs from './pages/ApiDocs';
+import ApiTokens from './pages/ApiTokens';
 import Settings from './pages/Settings';
 
 interface SystemSettings {
@@ -130,6 +131,7 @@ function AppRoutes() {
         <Route path="projects/:id" element={<ProjectDetail />} />
         <Route path="admin-users" element={<AdminUsers />} />
         <Route path="audit-logs" element={<AuditLogs />} />
+        <Route path="api-tokens" element={<ApiTokens />} />
         <Route path="api-docs" element={<ApiDocs />} />
         <Route path="settings" element={<Settings />} />
       </Route>

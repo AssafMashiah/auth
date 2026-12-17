@@ -163,6 +163,32 @@ export default function Dashboard({ onLogout, onThemeChange }: DashboardProps) {
           </Link>
 
           <Link
+            to="/dashboard/api-tokens"
+            className={`block px-4 py-2 rounded transition-colors ${
+              isActive("/dashboard/api-tokens")
+                ? "bg-hover text-text-primary font-medium"
+                : "text-text-secondary hover:bg-hover hover:text-text-primary"
+            }`}
+          >
+            <div className="flex items-center">
+              <svg
+                className="w-4 h-4 mr-3"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"
+                />
+              </svg>
+              API Tokens
+            </div>
+          </Link>
+
+          <Link
             to="/dashboard/api-docs"
             className={`block px-4 py-2 rounded transition-colors ${
               isActive("/dashboard/api-docs")
@@ -256,6 +282,8 @@ export default function Dashboard({ onLogout, onThemeChange }: DashboardProps) {
                   ? "Admin Users"
                   : isActive("/dashboard/audit-logs")
                     ? "Audit Logs"
+                    : isActive("/dashboard/api-tokens")
+                      ? "API Tokens"
                     : isActive("/dashboard/api-docs")
                       ? "API Documentation"
                       : isActive("/dashboard/settings")
