@@ -21,6 +21,11 @@ interface SystemSettings {
 function AppRoutes() {
   const navigate = useNavigate();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    // Back from Google: who was signed in before says nothing about now. The login page finds out.
+    const params = new URLSearchParams(window.location.search);
+    if (window.location.pathname === '/admin/login' && (params.has('signed_in') || params.has('error'))) {
+      localStorage.removeItem('admin_user');
+    }
     return !!api.getSessionToken();
   });
   const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
@@ -85,6 +90,7 @@ function AppRoutes() {
   // Register session expiration handler
   useEffect(() => {
     api.setSessionExpiredHandler(() => {
+      localStorage.removeItem('admin_user');
       setIsAuthenticated(false);
       navigate('/login', { replace: true });
     });

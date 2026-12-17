@@ -102,29 +102,31 @@ describe('The JWT secret of a project in the admin API', () => {
     expect(body.data).toMatchObject({ id: PROJECT, name: 'App One', jwtAlgorithm: 'HS256' });
   });
 
-  it.each(['super_admin', 'admin'])('is still read by a %s', async (role) => {
+  it.each(['super_admin', 'admin'])('is revealed to a %s on request, and left out of the project answers', async (role) => {
     const list = await (await request(role, 'GET', '/projects')).json() as any;
     const single = await (await request(role, 'GET', `/projects/${PROJECT}`)).json() as any;
+    const revealed = await (await request(role, 'POST', `/projects/${PROJECT}/jwt-secret/reveal`)).json() as any;
 
-    expect(list.data[0].jwtSecret).toBe(SECRET);
-    expect(single.data.jwtSecret).toBe(SECRET);
+    expect(list.data[0]).not.toHaveProperty('jwtSecret');
+    expect(single.data).not.toHaveProperty('jwtSecret');
+    expect(revealed.data.jwtSecret).toBe(SECRET);
   });
 
-  it('is in the answer to the super admin who creates a project', async () => {
-    const response = await request('super_admin', 'POST', '/projects', { name: 'app-two' });
-    const body = await response.json() as any;
+  it('is not revealed to a viewer', async () => {
+    const response = await request('viewer', 'POST', `/projects/${PROJECT}/jwt-secret/reveal`);
+    expect(response.status).toBe(403);
+    expect(await response.text()).not.toContain(SECRET);
+  });
+
+  it('is revealed to the super admin who creates a project', async () => {
+    const created = await (await request('super_admin', 'POST', '/projects', { name: 'app-two' })).json() as any;
+    const revealed = await (
+      await request('super_admin', 'POST', `/projects/${created.data.id}/jwt-secret/reveal`)
+    ).json() as any;
     const row = sqlite.prepare(`SELECT jwt_secret FROM projects WHERE name = 'app-two'`).get() as any;
 
-    expect(response.status).toBe(200);
-    expect(body.data.jwtSecret).toBe(row.jwt_secret);
-  });
-
-  it.each(['super_admin', 'admin'])('is in the answer to a %s who updates a project', async (role) => {
-    const response = await request(role, 'PUT', `/projects/${PROJECT}`, { description: 'new' });
-    const body = await response.json() as any;
-
-    expect(response.status).toBe(200);
-    expect(body.data).toMatchObject({ description: 'new', jwtSecret: SECRET });
+    expect(created.data).not.toHaveProperty('jwtSecret');
+    expect(revealed.data.jwtSecret).toBe(row.jwt_secret);
   });
 
   it('stays out of reach of a viewer who tries to create or update a project', async () => {

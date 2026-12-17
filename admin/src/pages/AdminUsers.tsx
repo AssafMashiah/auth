@@ -7,7 +7,13 @@ interface AdminUser {
   displayName: string;
   role: string;
   enabled: boolean;
+  googleLinked?: boolean;
   createdAt: string;
+}
+
+interface LoginOptions {
+  google: boolean;
+  password: boolean;
 }
 
 export default function AdminUsers() {
@@ -16,9 +22,11 @@ export default function AdminUsers() {
   const [error, setError] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
+  const [options, setOptions] = useState<LoginOptions>({ google: false, password: true });
 
   useEffect(() => {
     loadUsers();
+    api.getLoginOptions().then((response) => setOptions(response.data!)).catch(() => {});
   }, []);
 
   const loadUsers = async () => {
@@ -101,6 +109,7 @@ export default function AdminUsers() {
                 <th>Display Name</th>
                 <th>Role</th>
                 <th>Status</th>
+                {options.google && <th>Google</th>}
                 <th>Created</th>
                 <th>Actions</th>
               </tr>
@@ -124,6 +133,9 @@ export default function AdminUsers() {
                       {user.enabled ? 'Active' : 'Disabled'}
                     </span>
                   </td>
+                  {options.google && (
+                    <td className="text-text-secondary">{user.googleLinked ? 'Linked' : 'Not yet'}</td>
+                  )}
                   <td className="text-text-secondary">
                     {new Date(user.createdAt).toLocaleDateString()}
                   </td>
@@ -152,6 +164,7 @@ export default function AdminUsers() {
 
       {showCreateModal && (
         <CreateAdminModal
+          options={options}
           onClose={() => setShowCreateModal(false)}
           onSuccess={() => {
             setShowCreateModal(false);
@@ -162,6 +175,7 @@ export default function AdminUsers() {
 
       {editingUser && (
         <EditAdminModal
+          options={options}
           user={editingUser}
           onClose={() => setEditingUser(null)}
           onSuccess={() => {
@@ -175,11 +189,12 @@ export default function AdminUsers() {
 }
 
 interface CreateAdminModalProps {
+  options: LoginOptions;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-function CreateAdminModal({ onClose, onSuccess }: CreateAdminModalProps) {
+function CreateAdminModal({ options, onClose, onSuccess }: CreateAdminModalProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -195,7 +210,7 @@ function CreateAdminModal({ onClose, onSuccess }: CreateAdminModalProps) {
     try {
       await api.createAdminUser({
         email,
-        password,
+        password: password || undefined,
         displayName,
         role,
       });
@@ -239,21 +254,25 @@ function CreateAdminModal({ onClose, onSuccess }: CreateAdminModalProps) {
             />
           </div>
 
-          <div>
-            <label htmlFor="password" className="block text-sm font-medium text-text-secondary mb-2">
-              Password <span className="text-danger">*</span>
-            </label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="input"
-              minLength={8}
-              required
-            />
-            <p className="text-xs text-text-subtle mt-1">Minimum 8 characters</p>
-          </div>
+          {options.password ? (
+            <div>
+              <label htmlFor="password" className="block text-sm font-medium text-text-secondary mb-2">
+                Password {!options.google && <span className="text-danger">*</span>}
+              </label>
+              <input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="input"
+                minLength={8}
+                required={!options.google}
+              />
+              <p className="text-xs text-text-subtle mt-1">{options.google ? 'Optional. Leave it empty for Google sign-in only.' : 'Minimum 8 characters'}</p>
+            </div>
+          ) : (
+            <p className="text-sm text-text-secondary">They sign in with the Google account of this address.</p>
+          )}
 
           <div>
             <label htmlFor="displayName" className="block text-sm font-medium text-text-secondary mb-2">
@@ -303,12 +322,13 @@ function CreateAdminModal({ onClose, onSuccess }: CreateAdminModalProps) {
 }
 
 interface EditAdminModalProps {
+  options: LoginOptions;
   user: AdminUser;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-function EditAdminModal({ user, onClose, onSuccess }: EditAdminModalProps) {
+function EditAdminModal({ options, user, onClose, onSuccess }: EditAdminModalProps) {
   const [email, setEmail] = useState(user.email);
   const [displayName, setDisplayName] = useState(user.displayName);
   const [role, setRole] = useState(user.role);
@@ -491,13 +511,15 @@ function EditAdminModal({ user, onClose, onSuccess }: EditAdminModalProps) {
             >
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={() => setShowPasswordModal(true)}
-              className="btn btn-secondary"
-            >
-              Change Password
-            </button>
+            {options.password && (
+              <button
+                type="button"
+                onClick={() => setShowPasswordModal(true)}
+                className="btn btn-secondary"
+              >
+                Change Password
+              </button>
+            )}
             <button
               type="submit"
               disabled={loading}

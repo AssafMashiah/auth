@@ -8,8 +8,6 @@ interface Project {
   description: string;
   environment: string;
   enabled: boolean;
-  // Absent when the admin's role may not read it
-  jwtSecret?: string;
   jwtExpiryMinutes: number;
   userTableName: string;
   siteUrl?: string;
@@ -60,6 +58,7 @@ export default function ProjectDetail() {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [saving, setSaving] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
+  const [jwtSecret, setJwtSecret] = useState('');
 
   // Form state
   const [name, setName] = useState('');
@@ -70,6 +69,8 @@ export default function ProjectDetail() {
   const [redirectUrls, setRedirectUrls] = useState('');
 
   useEffect(() => {
+    setJwtSecret('');
+    setShowSecret(false);
     loadProject();
   }, [id]);
 
@@ -120,10 +121,32 @@ export default function ProjectDetail() {
     }
   };
 
-  const copySecret = () => {
-    if (project?.jwtSecret) {
-      navigator.clipboard.writeText(project.jwtSecret);
+  // The secret is fetched only when somebody asks to see or copy it, and each time is logged.
+  const loadSecret = async () => {
+    if (jwtSecret) return jwtSecret;
+    const response = await api.revealJwtSecret(id!);
+    const secret = response.data!.jwtSecret;
+    setJwtSecret(secret);
+    return secret;
+  };
+
+  const toggleSecret = async () => {
+    try {
+      setError('');
+      if (!showSecret) await loadSecret();
+      setShowSecret(!showSecret);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to show the JWT secret');
+    }
+  };
+
+  const copySecret = async () => {
+    try {
+      setError('');
+      await navigator.clipboard.writeText(await loadSecret());
       alert('JWT Secret copied to clipboard');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to copy the JWT secret');
     }
   };
 
@@ -198,7 +221,8 @@ export default function ProjectDetail() {
           redirectUrls={redirectUrls}
           setRedirectUrls={setRedirectUrls}
           showSecret={showSecret}
-          setShowSecret={setShowSecret}
+          jwtSecret={jwtSecret}
+          toggleSecret={toggleSecret}
           copySecret={copySecret}
           handleSave={handleSave}
           saving={saving}
@@ -349,6 +373,14 @@ function TemplatesTab({ projectId }: { projectId: string }) {
   );
 }
 
+function storedAdminRole(): string | undefined {
+  try {
+    return JSON.parse(localStorage.getItem('admin_user') ?? '{}').role;
+  } catch {
+    return undefined;
+  }
+}
+
 function OverviewTab({
   project,
   name,
@@ -364,11 +396,15 @@ function OverviewTab({
   redirectUrls,
   setRedirectUrls,
   showSecret,
-  setShowSecret,
+  jwtSecret,
+  toggleSecret,
   copySecret,
   handleSave,
   saving,
 }: any) {
+  // The API decides. This only spares a viewer a button that answers with an error.
+  const canReadSecret = storedAdminRole() !== 'viewer';
+
   return (
     <div className="card space-y-6 p-6">
       <div>
@@ -412,16 +448,16 @@ function OverviewTab({
         <label className="block text-sm font-medium text-text-secondary mb-2">
           JWT Secret
         </label>
-        {project.jwtSecret ? (
+        {canReadSecret ? (
           <div className="flex items-center space-x-2">
             <input
               type={showSecret ? 'text' : 'password'}
-              value={project.jwtSecret}
+              value={jwtSecret || '••••••••••••••••'}
               className="input bg-surface-hover flex-1"
               disabled
             />
             <button
-              onClick={() => setShowSecret(!showSecret)}
+              onClick={toggleSecret}
               className="btn btn-secondary"
             >
               {showSecret ? 'Hide' : 'Show'}

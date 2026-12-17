@@ -1,5 +1,6 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { api } from '../lib/api';
 
 export default function BootstrapSetup() {
   const navigate = useNavigate();
@@ -10,7 +11,12 @@ export default function BootstrapSetup() {
   const [bootstrapSecret, setBootstrapSecret] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [needsPassword, setNeedsPassword] = useState(true);
   const token = searchParams.get('token');
+
+  useEffect(() => {
+    api.getLoginOptions().then((response) => setNeedsPassword(response.data!.password)).catch(() => {});
+  }, []);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -28,7 +34,7 @@ export default function BootstrapSetup() {
           'Content-Type': 'application/json',
           'X-Auth-Bootstrap-Secret': bootstrapSecret,
         },
-        body: JSON.stringify({ token, email, password, displayName }),
+        body: JSON.stringify({ token, email, displayName, ...(needsPassword && { password }) }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Initial setup failed');
@@ -50,7 +56,11 @@ export default function BootstrapSetup() {
         {error && <p className="text-danger-text">{error}</p>}
         <input className="input w-full" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
         <input className="input w-full" type="text" placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
-        <input className="input w-full" type="password" placeholder="Choose a password (12+ characters)" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} required />
+        {needsPassword ? (
+          <input className="input w-full" type="password" placeholder="Choose a password (12+ characters)" value={password} onChange={(e) => setPassword(e.target.value)} minLength={12} required />
+        ) : (
+          <p className="text-sm text-text-secondary">Use the address of your Google account. You will sign in with Google.</p>
+        )}
         <input className="input w-full" type="password" placeholder="Deployment bootstrap secret" value={bootstrapSecret} onChange={(e) => setBootstrapSecret(e.target.value)} required />
         <button className="btn btn-primary w-full" disabled={submitting}>{submitting ? 'Creating…' : 'Create super admin'}</button>
       </form>

@@ -1,10 +1,10 @@
 import { sessionUser } from './utils/session-user';
 import { Context, Hono } from 'hono';
-import type { AdminUser, Env, Project, Variables } from './types';
+import type { Env, Project, Variables } from './types';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/error-handler';
 import { authMiddleware } from './middleware/auth';
-import { adminAuthMiddleware, requireRole } from './middleware/admin-auth';
+import { adminAuthMiddleware, requireBrowserSession, requireRole } from './middleware/admin-auth';
 import { serviceAuthMiddleware } from './middleware/service-auth';
 
 // Services
@@ -12,6 +12,14 @@ import { projectService } from './services/project-service';
 import { authService } from './services/auth-service';
 import { adminAuthService } from './services/admin-auth-service';
 import { adminBootstrapService } from './services/admin-bootstrap-service';
+import { adminApiTokenService } from './services/admin-api-token-service';
+import {
+  adminGoogleService,
+  GOOGLE_LOGIN_COOKIE,
+  GoogleLoginRefused,
+  isGoogleLoginConfigured,
+  isPasswordLoginAllowed,
+} from './services/admin-google-service';
 import { oauthService } from './services/oauth-service';
 import { appleService } from './services/apple-service';
 import { googleService } from './services/google-service';
@@ -43,6 +51,10 @@ import {
   appleSignInSchema,
   googleSignInSchema,
   createProjectSchema,
+  updateProjectSchema,
+  updateOAuthProviderSchema,
+  createApiTokenSchema,
+  updateAdminUserSchema,
   adminLoginSchema,
   validateSupabaseCredentialsSchema,
   importFromSupabaseSchema,
@@ -59,7 +71,14 @@ import {
 } from './utils/validation';
 import { getIpAddress, getUserAgent } from './utils/helpers';
 import { initializeDatabase } from './utils/setup';
-import { BadRequestError, NotFoundError } from './utils/errors';
+import {
+  adminUserView,
+  emailProviderView,
+  oauthProviderView,
+  projectView,
+  restoreMaskedSecrets,
+} from './utils/admin-responses';
+import { AuthorizationError, BadRequestError, NotFoundError } from './utils/errors';
 import { createBootstrapToken, verifyBootstrapToken } from './utils/oauth-security';
 
 async function parseJsonBody(c: any): Promise<any> {
@@ -142,9 +161,10 @@ app.get('/admin/*', async (c) => {
   const assetRequest = new Request(new URL(assetPath, url.origin), c.req.raw);
   let response = await c.env.ASSETS.fetch(assetRequest);
 
-  // If not found, serve index.html for SPA routing
+  // If not found, serve the page of the UI, which does its own routing. Ask for "/" and not for
+  // "/index.html": that one is answered with a redirect, and the browser would lose its path and query.
   if (response.status === 404) {
-    const indexRequest = new Request(new URL('/index.html', url.origin), c.req.raw);
+    const indexRequest = new Request(new URL('/', url.origin), c.req.raw);
     response = await c.env.ASSETS.fetch(indexRequest);
   }
 
@@ -160,8 +180,78 @@ app.get('/admin', (c) => {
 // ADMIN API ROUTES
 // ============================================================
 
+/** Give the browser its admin session and the CSRF token that goes with it. */
+function setAdminSession(c: Context<{ Bindings: Env; Variables: Variables }>, sessionToken: string): string {
+  const csrfToken = crypto.randomUUID();
+  c.header('Set-Cookie', `admin_session=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=28800`, { append: true });
+  c.header('Set-Cookie', `admin_csrf=${encodeURIComponent(csrfToken)}; Path=/; Secure; SameSite=Lax; Max-Age=28800`, { append: true });
+  return csrfToken;
+}
+
+function assertPasswordLogin(env: Env): void {
+  if (!isPasswordLoginAllowed(env)) {
+    throw new AuthorizationError('Password login is switched off. Sign in with Google.');
+  }
+}
+
+// The ways to sign in that the login page offers
+app.get('/api/admin/login-options', (c) => {
+  return c.json({
+    success: true,
+    data: { google: isGoogleLoginConfigured(c.env), password: isPasswordLoginAllowed(c.env) },
+  });
+});
+
+const googleCallbackUrl = (requestUrl: string) => new URL('/api/admin/google/callback', requestUrl).toString();
+
+// Leave for Google
+app.get('/api/admin/google/start', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  try {
+    const { url, cookie } = await adminGoogleService.start(c.env, googleCallbackUrl(c.req.url));
+    c.header('Set-Cookie', `${GOOGLE_LOGIN_COOKIE}=${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`);
+    return c.redirect(url);
+  } catch (error) {
+    if (!(error instanceof GoogleLoginRefused)) throw error;
+    return c.redirect(`/admin/login?error=${error.reason}`);
+  }
+});
+
+// Come back from Google. The browser is here on its own, so every answer is a page and not JSON.
+app.get('/api/admin/google/callback', async (c) => {
+  const ipAddress = getIpAddress(c.req.raw);
+  const userAgent = getUserAgent(c.req.raw);
+  c.header('Cache-Control', 'no-store');
+  c.header('Set-Cookie', `${GOOGLE_LOGIN_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
+
+  try {
+    const admin = await adminGoogleService.finish(
+      c.env,
+      { code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') },
+      cookieValue(c.req.raw, GOOGLE_LOGIN_COOKIE),
+      googleCallbackUrl(c.req.url),
+    );
+    const { sessionToken } = await adminAuthService.startSession(c.env, admin, 'google', ipAddress, userAgent);
+    setAdminSession(c, sessionToken);
+    return c.redirect('/admin/login?signed_in=google');
+  } catch (error) {
+    if (!(error instanceof GoogleLoginRefused)) throw error;
+    if (error.reason === 'google_no_admin') {
+      await auditService.logEvent(c.env, {
+        eventType: 'admin_action',
+        eventStatus: 'failure',
+        ipAddress,
+        userAgent,
+        eventData: { action: 'google_login_refused', reason: error.reason },
+      });
+    }
+    return c.redirect(`/admin/login?error=${error.reason}`);
+  }
+});
+
 // Admin login
 app.post('/api/admin/login', async (c) => {
+  assertPasswordLogin(c.env);
   const body = await parseJsonBody(c);
   const data = validate(adminLoginSchema, body);
 
@@ -176,9 +266,7 @@ app.post('/api/admin/login', async (c) => {
     userAgent
   );
 
-  const csrfToken = crypto.randomUUID();
-  c.header('Set-Cookie', `admin_session=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=28800`);
-  c.header('Set-Cookie', `admin_csrf=${encodeURIComponent(csrfToken)}; Path=/; Secure; SameSite=Lax; Max-Age=28800`, { append: true });
+  const csrfToken = setAdminSession(c, sessionToken);
 
   return c.json({
     success: true,
@@ -209,7 +297,11 @@ app.post('/api/admin/bootstrap', async (c) => {
 
 app.post('/api/admin/bootstrap/complete', async (c) => {
   const body = await parseJsonBody(c);
-  const data = validate(completeAdminBootstrapSchema, body);
+  // With password login switched off, the first admin signs in with Google and has no password to choose.
+  const schema = isPasswordLoginAllowed(c.env)
+    ? completeAdminBootstrapSchema
+    : completeAdminBootstrapSchema.omit({ password: true });
+  const data = validate(schema as typeof completeAdminBootstrapSchema, body);
   const admin = await adminBootstrapService.completeSetup(
     c.env,
     c.env.AUTH_BOOTSTRAP_SECRET,
@@ -230,15 +322,45 @@ app.post('/api/admin/logout', adminAuthMiddleware, async (c) => {
   return c.json({ success: true, message: 'Logged out successfully' });
 });
 
-/** The roles that read the JWT secret of a project. It signs the tokens of the project's users. */
-const JWT_SECRET_ROLES: readonly AdminUser['role'][] = ['super_admin', 'admin'];
+// Who is calling, and with which token if it is not a browser
+app.get('/api/admin/whoami', adminAuthMiddleware, async (c) => {
+  const { id, email, displayName, role } = c.get('admin');
+  return c.json({
+    success: true,
+    data: { admin: { id, email, displayName, role }, token: c.get('apiToken') ?? null },
+  });
+});
 
-/** A project as this admin may see it. */
-function projectFor(admin: AdminUser, project: Project): Omit<Project, 'jwtSecret'> & { jwtSecret?: string } {
-  if (JWT_SECRET_ROLES.includes(admin.role)) return project;
-  const { jwtSecret: _secret, ...view } = project;
-  return view;
-}
+// List API tokens: an admin's own, or everybody's for a super admin
+app.get('/api/admin/tokens', adminAuthMiddleware, async (c) => {
+  const admin = c.get('admin');
+  const tokens = await adminApiTokenService.list(c.env, admin.role === 'super_admin' ? undefined : admin.id);
+  return c.json({ success: true, data: tokens, total: tokens.length });
+});
+
+// Create an API token. Its value is in this answer and can never be read again.
+app.post('/api/admin/tokens', adminAuthMiddleware, requireBrowserSession, async (c) => {
+  const data = validate(createApiTokenSchema, await parseJsonBody(c));
+  const token = await adminApiTokenService.create(c.env, c.get('admin'), data);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ success: true, data: token, message: 'Save this token now. It will not be shown again.' }, 201);
+});
+
+// End the token this call was made with
+app.delete('/api/admin/tokens/current', adminAuthMiddleware, async (c) => {
+  const token = c.get('apiToken');
+  if (!token) throw new BadRequestError('This call was not made with an API token');
+  await adminApiTokenService.revoke(c.env, token.id, token.adminUserId);
+  return c.json({ success: true, message: 'Token revoked' });
+});
+
+// End any of your tokens, or anybody's for a super admin
+app.delete('/api/admin/tokens/:id', adminAuthMiddleware, requireBrowserSession, async (c) => {
+  const admin = c.get('admin');
+  const ownerId = admin.role === 'super_admin' ? undefined : admin.id;
+  await adminApiTokenService.revoke(c.env, c.req.param('id'), admin.id, ownerId);
+  return c.json({ success: true, message: 'Token revoked' });
+});
 
 // List projects
 app.get('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin', 'admin', 'viewer'), async (c) => {
@@ -246,15 +368,18 @@ app.get('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin', '
   const enabled = c.req.query('enabled');
   const search = c.req.query('search');
 
-  const projects = await projectService.listProjects(c.env, {
+  const found = await projectService.listProjects(c.env, {
     environment,
     enabled: enabled ? enabled === 'true' : undefined,
     search,
   });
+  // A token limited to one project sees that project only.
+  const onlyProject = c.get('apiToken')?.projectId;
+  const projects = onlyProject ? found.filter(project => project.id === onlyProject) : found;
 
   return c.json({
     success: true,
-    data: projects.map(project => projectFor(c.get('admin'), project)),
+    data: projects.map(projectView),
     total: projects.length,
   });
 });
@@ -269,7 +394,7 @@ app.post('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin'),
 
   return c.json({
     success: true,
-    data: projectFor(admin, project),
+    data: projectView(project),
     message: 'Project created successfully',
   });
 });
@@ -283,20 +408,40 @@ app.get('/api/admin/projects/:id', adminAuthMiddleware, requireRole('super_admin
     return c.json({ success: false, error: 'Project not found' }, 404);
   }
 
-  return c.json({ success: true, data: projectFor(c.get('admin'), project) });
+  return c.json({ success: true, data: projectView(project) });
+});
+
+// Show the JWT secret of a project. A POST, so that it is never cached or followed as a link.
+app.post('/api/admin/projects/:id/jwt-secret/reveal', adminAuthMiddleware, requireRole('super_admin', 'admin'), requireBrowserSession, async (c) => {
+  const id = c.req.param('id');
+  const project = await projectService.getProject(c.env, id);
+  if (!project) throw new NotFoundError('Project not found');
+
+  await auditService.logEvent(c.env, {
+    projectId: id,
+    eventType: 'admin_action',
+    adminUserId: c.get('admin').id,
+    ipAddress: getIpAddress(c.req.raw),
+    userAgent: getUserAgent(c.req.raw),
+    eventData: { action: 'jwt_secret_revealed' },
+  });
+
+  c.header('Cache-Control', 'no-store');
+  return c.json({ success: true, data: { jwtSecret: project.jwtSecret } });
 });
 
 // Update project
 app.put('/api/admin/projects/:id', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const id = c.req.param('id');
-  const body = await c.req.json();
+  const data = validate(updateProjectSchema, await parseJsonBody(c));
+  if (Object.keys(data).length === 0) throw new BadRequestError('Nothing to update');
   const admin = c.get('admin');
 
-  const project = await projectService.updateProject(c.env, id, body, admin.id);
+  const project = await projectService.updateProject(c.env, id, data as Partial<Project>, admin.id);
 
   return c.json({
     success: true,
-    data: projectFor(admin, project),
+    data: projectView(project),
     message: 'Project updated successfully',
   });
 });
@@ -326,14 +471,15 @@ app.post('/api/admin/projects/:id/oauth', adminAuthMiddleware, requireRole('supe
 
   return c.json({
     success: true,
-    data: provider,
+    data: oauthProviderView(provider),
     message: 'OAuth provider configured successfully',
   });
 });
 
 // Get audit logs
 app.get('/api/admin/audit-logs', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
-  const projectId = c.req.query('projectId');
+  // A token limited to one project reads the log of that project, whatever it asks for.
+  const projectId = c.get('apiToken')?.projectId ?? c.req.query('projectId');
   const eventType = c.req.query('eventType');
   const limit = parseInt(c.req.query('limit') || '50');
 
@@ -368,17 +514,24 @@ app.get('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), asy
       enabled: admin.enabled,
       lastLoginAt: admin.lastLoginAt,
       createdAt: admin.createdAt,
+      googleLinked: Boolean(admin.googleSub),
     })),
   });
 });
 
 // Create admin user
-app.post('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
+app.post('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), requireBrowserSession, async (c) => {
   const body = await c.req.json();
+
+  // Somebody who can come in with Google needs no password, and gets none while passwords are off.
+  const password = isPasswordLoginAllowed(c.env) ? body.password : undefined;
+  if (!password && isPasswordLoginAllowed(c.env) && !isGoogleLoginConfigured(c.env)) {
+    throw new BadRequestError('Password is required');
+  }
 
   const admin = await adminAuthService.createAdminUser(c.env, {
     email: body.email,
-    password: body.password,
+    password,
     displayName: body.displayName,
     role: body.role || 'admin',
   });
@@ -396,21 +549,23 @@ app.post('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), as
 });
 
 // Update admin user
-app.put('/api/admin/users/:id', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
+app.put('/api/admin/users/:id', adminAuthMiddleware, requireRole('super_admin'), requireBrowserSession, async (c) => {
   const id = c.req.param('id');
-  const body = await c.req.json();
+  const data = validate(updateAdminUserSchema, await parseJsonBody(c));
+  if (Object.keys(data).length === 0) throw new BadRequestError('Nothing to update');
 
-  const admin = await adminAuthService.updateAdminUser(c.env, id, body);
+  const admin = await adminAuthService.updateAdminUser(c.env, id, data);
 
   return c.json({
     success: true,
-    data: admin,
+    data: adminUserView(admin),
     message: 'Admin user updated successfully',
   });
 });
 
 // Change admin password
-app.post('/api/admin/users/:id/change-password', adminAuthMiddleware, async (c) => {
+app.post('/api/admin/users/:id/change-password', adminAuthMiddleware, requireBrowserSession, async (c) => {
+  assertPasswordLogin(c.env);
   const id = c.req.param('id');
   const body = await c.req.json();
   const currentAdmin = c.get('admin');
@@ -445,7 +600,7 @@ app.post('/api/admin/users/:id/change-password', adminAuthMiddleware, async (c) 
 });
 
 // Delete admin user
-app.delete('/api/admin/users/:id', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
+app.delete('/api/admin/users/:id', adminAuthMiddleware, requireRole('super_admin'), requireBrowserSession, async (c) => {
   const id = c.req.param('id');
   const currentAdmin = c.get('admin');
 
@@ -471,7 +626,7 @@ app.delete('/api/admin/users/:id', adminAuthMiddleware, requireRole('super_admin
 // ============================================================
 
 // List users in a project
-app.get('/api/admin/projects/:projectId/users', adminAuthMiddleware, async (c) => {
+app.get('/api/admin/projects/:projectId/users', adminAuthMiddleware, requireRole('super_admin', 'admin', 'viewer'), async (c) => {
   const projectId = c.req.param('projectId');
   const limit = parseInt(c.req.query('limit') || '10');
   const offset = parseInt(c.req.query('offset') || '0');
@@ -511,7 +666,7 @@ app.get('/api/admin/projects/:projectId/users', adminAuthMiddleware, async (c) =
 });
 
 // Create user in project
-app.post('/api/admin/projects/:projectId/users', adminAuthMiddleware, async (c) => {
+app.post('/api/admin/projects/:projectId/users', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json();
 
@@ -529,13 +684,13 @@ app.post('/api/admin/projects/:projectId/users', adminAuthMiddleware, async (c) 
 
   return c.json({
     success: true,
-    data: user,
+    data: formatUserDetailRow(user, await providerIdentityService.list(c.env, projectId, user.id)),
     message: 'User created successfully',
   });
 });
 
 // Update user in project
-app.put('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, async (c) => {
+app.put('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
   const body = await c.req.json();
@@ -560,13 +715,13 @@ app.put('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, asy
 
   return c.json({
     success: true,
-    data: user,
+    data: formatUserDetailRow(user, await providerIdentityService.list(c.env, projectId, userId)),
     message: 'User updated successfully',
   });
 });
 
 // Delete user from project
-app.delete('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, async (c) => {
+app.delete('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
 
@@ -584,7 +739,7 @@ app.delete('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, 
 });
 
 // Get a single user (A2)
-app.get('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, async (c) => {
+app.get('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, requireRole('super_admin', 'admin', 'viewer'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
 
@@ -606,7 +761,7 @@ app.get('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, asy
 });
 
 // Change user status (A3)
-app.patch('/api/admin/projects/:projectId/users/:userId/status', adminAuthMiddleware, async (c) => {
+app.patch('/api/admin/projects/:projectId/users/:userId/status', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
   const body = await c.req.json();
@@ -640,7 +795,7 @@ app.patch('/api/admin/projects/:projectId/users/:userId/status', adminAuthMiddle
 });
 
 // Admin-initiated password reset (A4)
-app.post('/api/admin/projects/:projectId/users/:userId/reset-password', adminAuthMiddleware, async (c) => {
+app.post('/api/admin/projects/:projectId/users/:userId/reset-password', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
   const admin = c.get('admin');
@@ -672,7 +827,7 @@ app.post('/api/admin/projects/:projectId/users/:userId/reset-password', adminAut
 });
 
 // Resend verification email
-app.post('/api/admin/projects/:projectId/users/:userId/resend-verification', adminAuthMiddleware, async (c) => {
+app.post('/api/admin/projects/:projectId/users/:userId/resend-verification', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
 
@@ -698,7 +853,7 @@ app.post('/api/admin/projects/:projectId/users/:userId/resend-verification', adm
 // ============================================================
 
 // Validate Supabase credentials
-app.post('/api/admin/projects/:projectId/import-supabase/validate', adminAuthMiddleware, async (c) => {
+app.post('/api/admin/projects/:projectId/import-supabase/validate', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const body = await c.req.json();
   const data = validate(validateSupabaseCredentialsSchema, body);
 
@@ -715,7 +870,7 @@ app.post('/api/admin/projects/:projectId/import-supabase/validate', adminAuthMid
 });
 
 // Get import preview
-app.post('/api/admin/projects/:projectId/import-supabase/preview', adminAuthMiddleware, async (c) => {
+app.post('/api/admin/projects/:projectId/import-supabase/preview', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const body = await c.req.json();
   const data = validate(getImportPreviewSchema, body);
 
@@ -732,7 +887,7 @@ app.post('/api/admin/projects/:projectId/import-supabase/preview', adminAuthMidd
 });
 
 // Import from Supabase
-app.post('/api/admin/projects/:projectId/import-supabase', adminAuthMiddleware, async (c) => {
+app.post('/api/admin/projects/:projectId/import-supabase', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const body = await c.req.json();
   const data = validate(importFromSupabaseSchema, body);
@@ -771,7 +926,7 @@ app.get('/api/admin/projects/:projectId/oauth', adminAuthMiddleware, requireRole
 
   return c.json({
     success: true,
-    data: providers,
+    data: providers.map(oauthProviderView),
   });
 });
 
@@ -779,13 +934,14 @@ app.get('/api/admin/projects/:projectId/oauth', adminAuthMiddleware, requireRole
 app.put('/api/admin/projects/:projectId/oauth/:providerId', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const providerId = c.req.param('providerId');
-  const body = await c.req.json();
+  const data = validate(updateOAuthProviderSchema, await parseJsonBody(c));
+  if (Object.keys(data).length === 0) throw new BadRequestError('Nothing to update');
 
-  const provider = await oauthService.updateProvider(c.env, providerId, body);
+  const provider = await oauthService.updateProvider(c.env, projectId, providerId, data);
 
   return c.json({
     success: true,
-    data: provider,
+    data: oauthProviderView(provider),
     message: 'OAuth provider updated successfully',
   });
 });
@@ -795,7 +951,7 @@ app.delete('/api/admin/projects/:projectId/oauth/:providerId', adminAuthMiddlewa
   const projectId = c.req.param('projectId');
   const providerId = c.req.param('providerId');
 
-  await oauthService.deleteProvider(c.env, providerId);
+  await oauthService.deleteProvider(c.env, projectId, providerId);
 
   return c.json({
     success: true,
@@ -832,7 +988,7 @@ app.put('/api/admin/settings', adminAuthMiddleware, requireRole('super_admin'), 
 app.get('/api/admin/email-providers', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const providerService = new EmailProviderService(c.env.DB);
   const providers = await providerService.getProviders();
-  return c.json({ success: true, data: providers });
+  return c.json({ success: true, data: providers.map(emailProviderView) });
 });
 
 app.post('/api/admin/email-providers', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
@@ -844,8 +1000,8 @@ app.post('/api/admin/email-providers', adminAuthMiddleware, requireRole('super_a
     return c.json({ success: false, error: 'Missing required fields' }, 400 as any);
   }
 
-  const provider = await providerService.createProvider(body);
-  return c.json({ success: true, data: provider, message: 'Email provider created' });
+  const provider = await providerService.createProvider({ ...body, config: restoreMaskedSecrets(body.config) });
+  return c.json({ success: true, data: emailProviderView(provider), message: 'Email provider created' });
 });
 
 app.put('/api/admin/email-providers/:id', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
@@ -853,8 +1009,12 @@ app.put('/api/admin/email-providers/:id', adminAuthMiddleware, requireRole('supe
   const body = await c.req.json();
   const providerService = new EmailProviderService(c.env.DB);
 
+  const stored = await providerService.getProvider(id);
+  if (!stored) throw new NotFoundError('Email provider not found');
+  if (body.config) body.config = restoreMaskedSecrets(body.config, stored.config);
+
   const provider = await providerService.updateProvider(id, body);
-  return c.json({ success: true, data: provider, message: 'Email provider updated' });
+  return c.json({ success: true, data: emailProviderView(provider), message: 'Email provider updated' });
 });
 
 app.delete('/api/admin/email-providers/:id', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
@@ -905,7 +1065,7 @@ app.delete('/api/admin/projects/:projectId/email-templates/:id', adminAuthMiddle
   const id = c.req.param('id');
   const templateService = new EmailTemplateService(c.env.DB);
 
-  await templateService.deleteProjectTemplate(id);
+  await templateService.deleteProjectTemplate(c.req.param('projectId'), id);
   return c.json({ success: true, message: 'Template reset to system default' });
 });
 

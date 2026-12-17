@@ -1,3 +1,33 @@
+# Cloudflare Auth Service API
+
+## Admin credentials
+
+Every `/api/admin/*` route takes one of two credentials:
+
+- **API token**, for scripts, the CLI and agents: `Authorization: Bearer aat_...`. Create one with
+  `POST /api/admin/tokens` from a signed-in admin session, with a `name`, a `scope` (`read` or `write`), an optional
+  `projectId` and an optional `expiresInDays` (90 by default, 365 at most). The value is shown once.
+- **Browser session**, for the admin UI: the `admin_session` cookie from Google sign-in
+  (`GET /api/admin/google/start`) or `POST /api/admin/login`. Every write also sends the value of the `admin_csrf`
+  cookie in the `X-CSRF-Token` header.
+
+A token never does more than the current role of its owner. A token with a `projectId` works on that project only, and
+cannot delete it. These actions need a browser session: creating tokens, revoking other tokens, changing admins, and
+`POST /api/admin/projects/:id/jwt-secret/reveal` (`super_admin` and `admin`).
+
+Answers never carry secrets. Projects come without `jwtSecret`, OAuth providers answer `hasClientSecret`, and the
+secret settings of an email provider read `********`. Sending `********` back in an update keeps the stored value.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/admin/login-options` | Which of Google and password login are open. Needs no credential |
+| `GET /api/admin/whoami` | The admin and token behind the call |
+| `GET /api/admin/tokens` | Your tokens, or all of them for a super admin |
+| `POST /api/admin/tokens` | Create a token |
+| `DELETE /api/admin/tokens/current` | End the token used for the call |
+| `DELETE /api/admin/tokens/:id` | End another token |
+
+## Endpoints
 
 ----------------------------------------
 TITLE: Trigger Password Reset
@@ -46,7 +76,7 @@ TITLE: Retrieve Audit Logs
 DESCRIPTION: Fetch audit logs via Admin API. Supports filtering by project, event type, and pagination.
 ```typescript
 // GET /api/admin/audit-logs
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 const params = new URLSearchParams({
   projectId: 'optional-project-id',
   eventType: 'user_login', // optional
@@ -55,7 +85,7 @@ const params = new URLSearchParams({
 });
 
 const response = await fetch(`https://your-worker.com/api/admin/audit-logs?${params}`, {
-  headers: { 'X-Admin-Session': sessionToken }
+  headers: { Authorization: `Bearer ${adminApiToken}` }
 });
 
 const { data } = await response.json();
@@ -81,12 +111,12 @@ TITLE: Update User via Admin API
 DESCRIPTION: Admin endpoint to update user details, verify email/phone, or ban users.
 ```typescript
 // PUT /api/admin/projects/:projectId/users/:userId
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 const response = await fetch('https://your-worker.com/api/admin/projects/PROJECT_ID/users/USER_ID', {
   method: 'PUT',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     displayName: 'New Name',
@@ -107,13 +137,13 @@ TITLE: Configure Global Rate Limits
 DESCRIPTION: Set default rate limits for all projects via System Settings.
 ```typescript
 // PUT /api/admin/settings
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 // NOTE: This sets GLOBAL defaults. Per-endpoint configuration is [NOT EXPOSED VIA API].
 const response = await fetch('https://your-worker.com/api/admin/settings', {
   method: 'PUT',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     defaultRateLimitWindow: 60, // seconds
@@ -128,12 +158,12 @@ TITLE: Configure OAuth Provider
 DESCRIPTION: Enable an OAuth provider (Google, GitHub, Microsoft, Apple) for a specific project.
 ```typescript
 // POST /api/admin/projects/:projectId/oauth
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 const response = await fetch('https://your-worker.com/api/admin/projects/PROJECT_ID/oauth', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     providerName: 'google', // google, github, microsoft, apple, custom
@@ -222,12 +252,12 @@ TITLE: Configure Email Provider
 DESCRIPTION: Configure SendGrid or other providers for sending system emails.
 ```typescript
 // POST /api/admin/email-providers
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 const response = await fetch('https://your-worker.com/api/admin/email-providers', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     name: 'Primary SendGrid',
@@ -254,7 +284,7 @@ const response = await fetch('https://your-worker.com/api/admin/email-templates/
   method: 'PUT',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     subject: 'Confirm your account for {{project_name}}',
@@ -461,3 +491,5 @@ const result = await response.json();
 // result: { success: true, message: 'The account is deleted' }
 ```
 ----------------------------------------
+
+<!-- markdownlint-configure-file {"MD013": false, "MD031": false} -->

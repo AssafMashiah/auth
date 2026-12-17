@@ -72,6 +72,12 @@ name = "EMAIL"
 #
 
 [vars]
+# Google login for the admin manager. Setup: docs/ADMIN-GOOGLE-LOGIN.md
+# The client secret is a secret and never a var:
+#     wrangler secret put ADMIN_GOOGLE_CLIENT_SECRET
+ADMIN_GOOGLE_CLIENT_ID = "592324351186-fpmba873j2gkncud195hmimt99gle9t5.apps.googleusercontent.com"
+# "off" closes password login for admins. Set it only after a Google sign-in has worked here.
+ADMIN_PASSWORD_LOGIN = "on"
 # Approved Sharp Thought client origins (comma-separated, exact-match).
 # These are the only origins permitted to call /api/auth/* with credentials.
 # ADMIN_DOMAIN is intentionally not pinned here - it is per-environment and
