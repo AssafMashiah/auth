@@ -187,7 +187,7 @@ export const apiEndpoints: APIEndpoint[] = [
     method: 'GET',
     path: '/api/admin/projects/:id',
     title: 'Get Project',
-    description: 'Get details of a specific project',
+    description: 'Get details of a specific project. jwtSecret is left out for every role. super_admin and admin read it with POST /api/admin/projects/:id/jwt-secret/reveal',
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {

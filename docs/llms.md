@@ -13,7 +13,7 @@ Every `/api/admin/*` route takes one of two credentials:
 
 A token never does more than the current role of its owner. A token with a `projectId` works on that project only, and
 cannot delete it. These actions need a browser session: creating tokens, revoking other tokens, changing admins, and
-`POST /api/admin/projects/:id/jwt-secret/reveal`.
+`POST /api/admin/projects/:id/jwt-secret/reveal` (`super_admin` and `admin`).
 
 Answers never carry secrets. Projects come without `jwtSecret`, OAuth providers answer `hasClientSecret`, and the
 secret settings of an email provider read `********`. Sending `********` back in an update keeps the stored value.

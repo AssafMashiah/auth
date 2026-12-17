@@ -86,7 +86,7 @@ have not been tried against production.
 
 | Gap | Where | Change |
 | --- | --- | --- |
-| Project responses include `jwtSecret`, and a `viewer` can read them. The secret is enough to sign a valid token for any user of that project. | `GET /api/admin/projects`, `GET /api/admin/projects/:id` | Leave the secret out. Add a reveal route for `super_admin`, with an audit event. |
+| Project responses include `jwtSecret`, and a `viewer` can read them. The secret is enough to sign a valid token for any user of that project. | `GET /api/admin/projects`, `GET /api/admin/projects/:id` | Leave the secret out. Add a reveal route for `super_admin` and `admin`, with an audit event. |
 | Project user and import routes skip the role check, so a `viewer` can create, edit, suspend and delete users. | `/api/admin/projects/:projectId/users*`, `/import-supabase*` | Add `requireRole`. |
 | Project update writes the raw body, so an `admin` can set `jwtSecret` or `userTableName`. | `PUT /api/admin/projects/:id` | Use `updateProjectSchema`, which exists and is unused. |
 | Creating or updating a user returns `passwordHash`. | `POST` and `PUT` project user routes | Return the same row as the user detail route. |

@@ -373,6 +373,14 @@ function TemplatesTab({ projectId }: { projectId: string }) {
   );
 }
 
+function storedAdminRole(): string | undefined {
+  try {
+    return JSON.parse(localStorage.getItem('admin_user') ?? '{}').role;
+  } catch {
+    return undefined;
+  }
+}
+
 function OverviewTab({
   project,
   name,
@@ -394,6 +402,9 @@ function OverviewTab({
   handleSave,
   saving,
 }: any) {
+  // The API decides. This only spares a viewer a button that answers with an error.
+  const canReadSecret = storedAdminRole() !== 'viewer';
+
   return (
     <div className="card space-y-6 p-6">
       <div>
@@ -437,23 +448,27 @@ function OverviewTab({
         <label className="block text-sm font-medium text-text-secondary mb-2">
           JWT Secret
         </label>
-        <div className="flex items-center space-x-2">
-          <input
-            type={showSecret ? 'text' : 'password'}
-            value={jwtSecret || '••••••••••••••••'}
-            className="input bg-surface-hover flex-1"
-            disabled
-          />
-          <button
-            onClick={toggleSecret}
-            className="btn btn-secondary"
-          >
-            {showSecret ? 'Hide' : 'Show'}
-          </button>
-          <button onClick={copySecret} className="btn btn-secondary">
-            Copy
-          </button>
-        </div>
+        {canReadSecret ? (
+          <div className="flex items-center space-x-2">
+            <input
+              type={showSecret ? 'text' : 'password'}
+              value={jwtSecret || '••••••••••••••••'}
+              className="input bg-surface-hover flex-1"
+              disabled
+            />
+            <button
+              onClick={toggleSecret}
+              className="btn btn-secondary"
+            >
+              {showSecret ? 'Hide' : 'Show'}
+            </button>
+            <button onClick={copySecret} className="btn btn-secondary">
+              Copy
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm text-text-secondary">Your role cannot view the JWT secret.</p>
+        )}
       </div>
 
       <div>

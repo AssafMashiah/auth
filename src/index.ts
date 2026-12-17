@@ -412,7 +412,7 @@ app.get('/api/admin/projects/:id', adminAuthMiddleware, requireRole('super_admin
 });
 
 // Show the JWT secret of a project. A POST, so that it is never cached or followed as a link.
-app.post('/api/admin/projects/:id/jwt-secret/reveal', adminAuthMiddleware, requireRole('super_admin'), requireBrowserSession, async (c) => {
+app.post('/api/admin/projects/:id/jwt-secret/reveal', adminAuthMiddleware, requireRole('super_admin', 'admin'), requireBrowserSession, async (c) => {
   const id = c.req.param('id');
   const project = await projectService.getProject(c.env, id);
   if (!project) throw new NotFoundError('Project not found');

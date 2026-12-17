@@ -44,21 +44,24 @@ describe('what the admin API gives away and to whom', () => {
       expect(answers[1].data).toMatchObject({ id: 'app_one', name: 'App One', userTableName: 'app_one_users' });
     });
 
-    it('is revealed to a signed-in super admin only, and written down', async () => {
+    it('is revealed to a signed-in admin or super admin, and written down', async () => {
       const path = '/projects/app_one/jwt-secret/reveal';
       expect((await api.asSession('reader', 'POST', path)).status).toBe(403);
-      expect((await api.asSession('editor', 'POST', path)).status).toBe(403);
 
       const made = await json(api.asSession('root', 'POST', '/tokens', { name: 'cli', scope: 'write' }));
       expect((await api.asToken(made.data.token, 'POST', path)).status).toBe(403);
 
-      const response = await api.asSession('root', 'POST', path);
-      expect(response.headers.get('Cache-Control')).toBe('no-store');
-      expect(await json(response)).toEqual({ success: true, data: { jwtSecret: 'app_one-jwt-secret' } });
+      for (const who of ['root', 'editor']) {
+        const response = await api.asSession(who, 'POST', path);
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
+        expect(await json(response)).toEqual({ success: true, data: { jwtSecret: 'app_one-jwt-secret' } });
+      }
       const rows = sqlite.prepare(`SELECT * FROM audit_logs WHERE event_data LIKE '%jwt_secret_revealed%'`).all() as any[];
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ admin_user_id: 'root', project_id: 'app_one' });
-      expect(rows[0].event_data).not.toContain('app_one-jwt-secret');
+      expect(rows.map(row => row.admin_user_id).sort()).toEqual(['editor', 'root']);
+      for (const row of rows) {
+        expect(row.project_id).toBe('app_one');
+        expect(row.event_data).not.toContain('app_one-jwt-secret');
+      }
       expect((await api.asSession('root', 'POST', '/projects/nope/jwt-secret/reveal')).status).toBe(404);
     });
 
