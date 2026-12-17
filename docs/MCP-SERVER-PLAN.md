@@ -76,7 +76,8 @@ new route should not reach every agent by accident.
 | Integration guide tool | done |
 | Setup document for other projects: [MCP.md](MCP.md) | done |
 | API tokens page in the admin manager | done |
-| Deploy to dev, then connect a real client | todo |
+| Deploy to dev | done |
+| Connect a real client to dev | todo |
 | Deploy to production | todo |
 
 Checked on 2026-12-17 in the local Workers runtime: both protocol versions, a
