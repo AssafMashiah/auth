@@ -8,7 +8,6 @@ interface Project {
   description: string;
   environment: string;
   enabled: boolean;
-  jwtSecret: string;
   jwtExpiryMinutes: number;
   userTableName: string;
   siteUrl?: string;
@@ -59,6 +58,7 @@ export default function ProjectDetail() {
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [saving, setSaving] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
+  const [jwtSecret, setJwtSecret] = useState('');
 
   // Form state
   const [name, setName] = useState('');
@@ -69,6 +69,8 @@ export default function ProjectDetail() {
   const [redirectUrls, setRedirectUrls] = useState('');
 
   useEffect(() => {
+    setJwtSecret('');
+    setShowSecret(false);
     loadProject();
   }, [id]);
 
@@ -119,10 +121,32 @@ export default function ProjectDetail() {
     }
   };
 
-  const copySecret = () => {
-    if (project?.jwtSecret) {
-      navigator.clipboard.writeText(project.jwtSecret);
+  // The secret is fetched only when somebody asks to see or copy it, and each time is logged.
+  const loadSecret = async () => {
+    if (jwtSecret) return jwtSecret;
+    const response = await api.revealJwtSecret(id!);
+    const secret = response.data!.jwtSecret;
+    setJwtSecret(secret);
+    return secret;
+  };
+
+  const toggleSecret = async () => {
+    try {
+      setError('');
+      if (!showSecret) await loadSecret();
+      setShowSecret(!showSecret);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to show the JWT secret');
+    }
+  };
+
+  const copySecret = async () => {
+    try {
+      setError('');
+      await navigator.clipboard.writeText(await loadSecret());
       alert('JWT Secret copied to clipboard');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to copy the JWT secret');
     }
   };
 
@@ -197,7 +221,8 @@ export default function ProjectDetail() {
           redirectUrls={redirectUrls}
           setRedirectUrls={setRedirectUrls}
           showSecret={showSecret}
-          setShowSecret={setShowSecret}
+          jwtSecret={jwtSecret}
+          toggleSecret={toggleSecret}
           copySecret={copySecret}
           handleSave={handleSave}
           saving={saving}
@@ -363,7 +388,8 @@ function OverviewTab({
   redirectUrls,
   setRedirectUrls,
   showSecret,
-  setShowSecret,
+  jwtSecret,
+  toggleSecret,
   copySecret,
   handleSave,
   saving,
@@ -414,12 +440,12 @@ function OverviewTab({
         <div className="flex items-center space-x-2">
           <input
             type={showSecret ? 'text' : 'password'}
-            value={project.jwtSecret}
+            value={jwtSecret || '••••••••••••••••'}
             className="input bg-surface-hover flex-1"
             disabled
           />
           <button
-            onClick={() => setShowSecret(!showSecret)}
+            onClick={toggleSecret}
             className="btn btn-secondary"
           >
             {showSecret ? 'Hide' : 'Show'}

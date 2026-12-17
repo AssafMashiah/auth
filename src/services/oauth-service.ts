@@ -466,20 +466,30 @@ export class OAuthService {
   /**
    * Update OAuth provider
    * @param env - Environment bindings
+   * @param projectId - The project the provider belongs to
    * @param providerId - Provider ID
-   * @param data - Update data
+   * @param data - Update data; an omitted field keeps what is stored
    * @returns Updated provider
    */
   async updateProvider(
     env: Env,
+    projectId: string,
     providerId: string,
-    data: Partial<OAuthProvider>
+    data: Partial<Omit<CreateOAuthProviderData, 'projectId' | 'providerName'>>
   ): Promise<OAuthProvider> {
     const db = drizzle(env.DB);
+    const ofProject = and(eq(projectOAuthProviders.id, providerId), eq(projectOAuthProviders.projectId, projectId));
+
+    const { scopes, additionalConfig, ...fields } = data;
+    const updates = {
+      ...fields,
+      ...(scopes !== undefined && { scopes: JSON.stringify(scopes) }),
+      ...(additionalConfig !== undefined && { additionalConfig: JSON.stringify(additionalConfig) }),
+    };
 
     // Encrypt client secret if provided and encryption key available
-    if (data.clientSecret && env.ENCRYPTION_KEY) {
-      data.clientSecret = await encrypt(data.clientSecret, env.ENCRYPTION_KEY);
+    if (updates.clientSecret && env.ENCRYPTION_KEY) {
+      updates.clientSecret = await encrypt(updates.clientSecret, env.ENCRYPTION_KEY);
     }
 
     // Update OAuth provider.
@@ -487,13 +497,13 @@ export class OAuthService {
     // the UPDATE and then SELECT the row back by id.
     await db
       .update(projectOAuthProviders)
-      .set(data as any)
-      .where(eq(projectOAuthProviders.id, providerId));
+      .set(updates)
+      .where(ofProject);
 
     const updated = await db
       .select()
       .from(projectOAuthProviders)
-      .where(eq(projectOAuthProviders.id, providerId))
+      .where(ofProject)
       .get();
 
     if (!updated) {
@@ -506,14 +516,17 @@ export class OAuthService {
   /**
    * Delete OAuth provider
    * @param env - Environment bindings
+   * @param projectId - The project the provider belongs to
    * @param providerId - Provider ID
    */
-  async deleteProvider(env: Env, providerId: string): Promise<void> {
+  async deleteProvider(env: Env, projectId: string, providerId: string): Promise<void> {
     const db = drizzle(env.DB);
+    const ofProject = and(eq(projectOAuthProviders.id, providerId), eq(projectOAuthProviders.projectId, projectId));
 
-    await db
-      .delete(projectOAuthProviders)
-      .where(eq(projectOAuthProviders.id, providerId));
+    const existing = await db.select().from(projectOAuthProviders).where(ofProject).get();
+    if (!existing) throw new NotFoundError('OAuth provider not found');
+
+    await db.delete(projectOAuthProviders).where(ofProject);
   }
 
   /**

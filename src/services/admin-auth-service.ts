@@ -7,6 +7,9 @@ import { AuthenticationError, NotFoundError } from '../utils/errors';
 import { addSeconds, getTimestamp, isExpired } from '../utils/helpers';
 import { auditService } from './audit-service';
 
+/** Stored in place of a hash. It is not a bcrypt hash, so no password ever matches it. */
+export const NO_PASSWORD = "!";
+
 /**
  * Admin Auth Service - Handles admin authentication and sessions
  */
@@ -57,6 +60,22 @@ export class AdminAuthService {
       throw new AuthenticationError("Invalid credentials");
     }
 
+    return this.startSession(env, adminData, 'password', ipAddress, userAgent);
+  }
+
+  /**
+   * Open a session for an admin whose identity is already proven
+   * @param method - How they proved it, for the audit log
+   */
+  async startSession(
+    env: Env,
+    admin: AdminUser,
+    method: 'password' | 'google',
+    ipAddress?: string,
+    userAgent?: string,
+  ): Promise<{ sessionToken: string; admin: AdminUser }> {
+    const db = drizzle(env.DB);
+
     // Generate session token
     const sessionToken = generateSessionToken();
     const tokenHash = await hashToken(sessionToken);
@@ -66,7 +85,7 @@ export class AdminAuthService {
 
     // Create session
     await db.insert(adminSessions).values({
-      adminUserId: adminData.id,
+      adminUserId: admin.id,
       sessionTokenHash: tokenHash,
       ipAddress: ipAddress || null,
       userAgent: userAgent || null,
@@ -77,19 +96,19 @@ export class AdminAuthService {
     await db
       .update(adminUsers)
       .set({ lastLoginAt: getTimestamp() })
-      .where(eq(adminUsers.id, adminData.id));
+      .where(eq(adminUsers.id, admin.id));
 
     // Log audit event
     await auditService.logEvent(env, {
       eventType: "admin_action",
       eventStatus: "success",
-      adminUserId: adminData.id,
+      adminUserId: admin.id,
       ipAddress,
       userAgent,
-      eventData: { action: "login", email: adminData.email },
+      eventData: { action: "login", method, email: admin.email },
     });
 
-    return { sessionToken, admin: adminData };
+    return { sessionToken, admin };
   }
 
   /**
@@ -195,7 +214,7 @@ export class AdminAuthService {
     env: Env,
     data: {
       email: string;
-      password: string;
+      password?: string; // Without one, the admin can only sign in with Google
       displayName: string;
       role?: "super_admin" | "admin" | "viewer";
     },
@@ -220,7 +239,7 @@ export class AdminAuthService {
     }
 
     // Hash password
-    const passwordHash = await hashPassword(data.password);
+    const passwordHash = data.password ? await hashPassword(data.password) : NO_PASSWORD;
 
     // Create admin user.
     // D1 does not reliably support Drizzle's .returning() clause, so we
@@ -289,12 +308,19 @@ export class AdminAuthService {
       }
     }
 
+    // A new address may mean a new person. The old Google account must not keep working, so the next
+    // sign-in links the account that owns the new address.
+    const current = updates.email
+      ? await db.select().from(adminUsers).where(eq(adminUsers.id, adminId)).get()
+      : undefined;
+    const unlink = current && current.email.toLowerCase() !== updates.email!.toLowerCase();
+
     // Update admin user.
     // D1 does not reliably support Drizzle's .returning() clause, so we
     // run the UPDATE and then SELECT the row back by id.
     await db
       .update(adminUsers)
-      .set(updates as any)
+      .set(unlink ? { ...updates, googleSub: null } : updates)
       .where(eq(adminUsers.id, adminId));
 
     const updated = await db

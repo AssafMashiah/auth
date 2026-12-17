@@ -360,13 +360,14 @@ export class ProjectService {
       throw new NotFoundError('Project not found');
     }
 
-    // Log audit event
+    // Log audit event. A rotated secret is named but never written down.
+    const changes = data.jwtSecret === undefined ? data : { ...data, jwtSecret: '[rotated]' };
     await auditService.logEvent(env, {
       projectId,
       eventType: 'project_updated',
       eventStatus: 'success',
       adminUserId,
-      eventData: { changes: data },
+      eventData: { changes },
     });
 
     return updated as unknown as Project;

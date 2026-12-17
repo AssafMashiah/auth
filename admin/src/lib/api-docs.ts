@@ -22,6 +22,28 @@ export interface APIEndpoint {
 export const apiEndpoints: APIEndpoint[] = [
   // Admin Authentication
   {
+    method: 'GET',
+    path: '/api/admin/login-options',
+    title: 'Admin Login Options',
+    description: 'Which ways to sign in to the admin manager are open',
+    category: 'Admin Auth',
+    authentication: 'None',
+    responses: [
+      { status: 200, description: 'The open ways to sign in', example: { success: true, data: { google: true, password: true } } },
+    ],
+  },
+  {
+    method: 'GET',
+    path: '/api/admin/google/start',
+    title: 'Admin Login with Google',
+    description: 'Open this in a browser. It goes to Google and comes back with an admin session cookie. Only existing admins get in',
+    category: 'Admin Auth',
+    authentication: 'None',
+    responses: [
+      { status: 302, description: 'Redirect to Google', example: null },
+    ],
+  },
+  {
     method: 'POST',
     path: '/api/admin/login',
     title: 'Admin Login',
@@ -75,7 +97,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Admin Auth',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -98,7 +120,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -130,7 +152,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     requestBody: {
       type: 'application/json',
@@ -154,7 +176,6 @@ export const apiEndpoints: APIEndpoint[] = [
           data: {
             id: 'project-id',
             name: 'my-app',
-            jwtSecret: 'generated_jwt_secret',
             userTableName: 'project_abc123_users',
           },
           message: 'Project created successfully',
@@ -170,7 +191,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -183,7 +204,6 @@ export const apiEndpoints: APIEndpoint[] = [
             name: 'my-app',
             description: 'My Application',
             environment: 'production',
-            jwtSecret: 'jwt_secret',
             enabled: true,
           },
         },
@@ -198,7 +218,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -784,7 +804,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Admin Users',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -814,7 +834,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Admin Users',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     requestBody: {
       type: 'application/json',
@@ -858,7 +878,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Project Users',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -889,7 +909,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Project Users',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     requestBody: {
       type: 'application/json',

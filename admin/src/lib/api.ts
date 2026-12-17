@@ -51,9 +51,9 @@ class ApiClient {
     const data = await response.json();
 
     if (!response.ok) {
-      // Handle authentication errors (401, 403) or session-related errors
-      if (response.status === 401 || response.status === 403 ||
-          (data.error && (data.error.includes('session') || data.error.includes('Invalid session')))) {
+      // Sign out when the session is gone. A 403 for a missing role keeps the session: the admin is
+      // signed in and may do other things.
+      if (response.status === 401 || data.error === 'Invalid CSRF token') {
         this.handleAuthError();
       }
       throw new Error(data.error || 'Request failed');
@@ -63,6 +63,14 @@ class ApiClient {
   }
 
   // Admin Auth
+  async getLoginOptions() {
+    return this.request<{ google: boolean; password: boolean }>('/admin/login-options');
+  }
+
+  async whoami() {
+    return this.request<{ admin: any }>('/admin/whoami');
+  }
+
   async login(email: string, password: string) {
     return this.request<{ admin: any; csrfToken?: string }>(
       '/admin/login',
@@ -121,6 +129,12 @@ class ApiClient {
     return this.request<any>(`/admin/projects/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    });
+  }
+
+  async revealJwtSecret(id: string) {
+    return this.request<{ jwtSecret: string }>(`/admin/projects/${id}/jwt-secret/reveal`, {
+      method: 'POST',
     });
   }
 
@@ -219,7 +233,7 @@ class ApiClient {
 
   async createAdminUser(data: {
     email: string;
-    password: string;
+    password?: string;
     displayName: string;
     role: string;
   }) {

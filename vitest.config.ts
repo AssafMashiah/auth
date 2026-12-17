@@ -7,6 +7,7 @@ export default defineConfig({
   },
   test: {
     include: ['test/**/*.test.ts'],
-    exclude: ['.worktrees/**', 'node_modules/**'],
+    // macOS keeps a ._ companion next to every file on an external drive. They are not tests.
+    exclude: ['.worktrees/**', 'node_modules/**', '**/._*'],
   },
 });

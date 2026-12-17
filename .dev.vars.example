@@ -16,6 +16,9 @@ ADMIN_SESSION_SECRET=your_admin_session_secret_here
 # Generate with: openssl rand -base64 32
 ENCRYPTION_KEY=your_base64_encoded_32_byte_encryption_key_here
 
+# Google login for the admin manager (optional, see docs/ADMIN-GOOGLE-LOGIN.md)
+ADMIN_GOOGLE_CLIENT_SECRET=
+
 # =============================================================================
 # SETUP INSTRUCTIONS
 # =============================================================================

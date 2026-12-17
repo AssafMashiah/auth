@@ -16,7 +16,7 @@
   "rules": [
     "This is a standalone deployable Worker service, not an npm package. Do not import it. All interactions are REST API fetch calls.",
     "Every auth endpoint requires a projectId obtained via POST /api/admin/projects.",
-    "Admin endpoints require X-Admin-Session header from POST /api/admin/login.",
+    "Admin endpoints require an API token (Authorization: Bearer aat_...) created with POST /api/admin/tokens, or the admin_session cookie plus X-CSRF-Token on writes.",
     "Run migrations before first use: npm run db:migrate (remote) or npm run db:migrate:local (dev).",
     "Set AUTH_BOOTSTRAP_SECRET and use the one-time bootstrap flow to create the first super admin.",
     "D1 is eventually consistent — do not expect immediate read-after-write in the same request."

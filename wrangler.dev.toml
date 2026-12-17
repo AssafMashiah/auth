@@ -34,6 +34,13 @@ name = "EMAIL"
 #   Set with: wrangler secret put APPLE_PRIVATE_KEY --env dev
 
 [vars]
+CLIENT_ORIGINS = "https://service.sharpthought.app,https://web.sharpthought.app,https://admin.sharpthought.app,https://www.sharpthought.app"
+# Google login for the admin manager. Setup: docs/ADMIN-GOOGLE-LOGIN.md
+# The client secret is a secret and never a var:
+#     wrangler secret put ADMIN_GOOGLE_CLIENT_SECRET --config wrangler.dev.toml
+ADMIN_GOOGLE_CLIENT_ID = "592324351186-fpmba873j2gkncud195hmimt99gle9t5.apps.googleusercontent.com"
+# "off" closes password login for admins. Set it only after a Google sign-in has worked here.
+ADMIN_PASSWORD_LOGIN = "on"
 # Native Sign in with Apple: identity-token audiences (bundle ids) per project.
 # The same list the production worker uses, so the dev environment is not left behind.
 APPLE_AUDIENCES = '{"marginalia":["app.sharpthought.journal"],"calisthenics_care":["app.sharpthought.health"]}'

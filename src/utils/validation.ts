@@ -31,18 +31,19 @@ export const updateProjectSchema = z.object({
     .max(50)
     .regex(/^[a-zA-Z0-9_ -]+$/, 'Name can only contain alphanumeric characters, hyphens, underscores, and spaces')
     .optional(),
-  description: z.string().optional(),
+  description: z.string().nullable().optional(),
   enabled: z.boolean().optional(),
   jwtExpirySeconds: z.number().int().min(60).max(86400).optional(),
   refreshTokenExpirySeconds: z.number().int().min(3600).max(2592000).optional(),
   // Site URL for generating email callback links
   siteUrl: z.string()
     .url('Site URL must be a valid URL with protocol')
+    .nullable()
     .optional(),
   // Allowed redirect URLs
   redirectUrls: z.array(
     z.string().url('Each redirect URL must be a valid URL')
-  ).optional(),
+  ).nullable().optional(),
 });
 
 // ============================================================
@@ -147,9 +148,17 @@ export const completeAdminBootstrapSchema = z.object({
 });
 
 export const updateAdminUserSchema = z.object({
+  email: z.string().email('Invalid email address').optional(),
   displayName: z.string().min(1).optional(),
   role: z.enum(['super_admin', 'admin', 'viewer']).optional(),
   enabled: z.boolean().optional(),
+});
+
+export const createApiTokenSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(100),
+  scope: z.enum(['read', 'write']),
+  projectId: z.string().min(1).optional(),
+  expiresInDays: z.number().int().min(1).max(365).default(90),
 });
 
 // ============================================================

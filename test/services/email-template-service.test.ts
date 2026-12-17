@@ -224,10 +224,10 @@ describe('EmailTemplateService', () => {
         }),
       });
 
-      await service.deleteProjectTemplate('template-123');
+      await service.deleteProjectTemplate('project-123', 'template-123');
 
       expect(mockDb.prepare).toHaveBeenCalledWith(
-        'DELETE FROM email_templates WHERE id = ? AND project_id IS NOT NULL'
+        'DELETE FROM email_templates WHERE id = ? AND project_id = ?'
       );
     });
   });
