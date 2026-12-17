@@ -367,3 +367,12 @@ describe('Validation Utils', () => {
     });
   });
 });
+describe('registration names', () => {
+  const form = { email: 'qa@example.org', password: 'LongPassword123', firstName: ' Ada ', lastName: ' Lovelace ' };
+  it('combines the client fields without retaining extra keys', () => {
+    expect(registerSchema.parse(form)).toEqual({ email: form.email, password: form.password, displayName: 'Ada Lovelace' });
+  });
+  it('keeps explicit display names', () => {
+    expect(registerSchema.parse({...form, displayName: 'Existing'}).displayName).toBe('Existing');
+  });
+});

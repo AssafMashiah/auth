@@ -18,6 +18,7 @@ export interface Env {
   EMAIL_CONFIRMATION_BASE_URL?: string;
   CF_ACCOUNT_ID?: string;
   CF_API_TOKEN?: string;
+  SHARP_THOUGHT_EMAIL_FROM?: string;
   APPLE_AUDIENCES?: string; // JSON: { "<projectId>": ["<bundle id>", ...] } for native Sign in with Apple
   APPLE_CLIENT_ID?: string; // The Apple Services ID (the app's bundle id) the authorization code is exchanged for
   APPLE_TEAM_ID?: string; // The Apple developer team id; the "iss" of the client secret
