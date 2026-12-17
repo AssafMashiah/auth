@@ -12,7 +12,7 @@ app.
 Give each app a token for its own project. Choose all projects only for an agent
 that creates projects.
 
-In the admin manager, open **API Tokens** and choose **Create token**:
+In the admin, open **API tokens** and choose **New token**:
 
 | Field | Effect |
 | --- | --- |

@@ -8,6 +8,8 @@ interface ApiResponse<T> {
   data?: T;
   error?: string;
   message?: string;
+  /** How many there are in all, where the answer is one page of a list. */
+  total?: number;
 }
 
 class ApiClient {
@@ -140,10 +142,10 @@ class ApiClient {
   async updateProject(id: string, data: Partial<{
     name: string;
     description: string;
-    jwtExpiryMinutes: number;
+    jwtExpirySeconds: number;
     enabled: boolean;
-    siteUrl: string;
-    redirectUrls: string[];
+    siteUrl: string | null;
+    redirectUrls: string[] | null;
   }>) {
     return this.request<any>(`/admin/projects/${id}`, {
       method: 'PUT',
@@ -176,6 +178,10 @@ class ApiClient {
 
     const query = params.toString();
     return this.request<any[]>(`/admin/projects/${projectId}/users${query ? `?${query}` : ''}`);
+  }
+
+  async getProjectUser(projectId: string, userId: string) {
+    return this.request<any>(`/admin/projects/${projectId}/users/${userId}`);
   }
 
   async createProjectUser(projectId: string, data: {

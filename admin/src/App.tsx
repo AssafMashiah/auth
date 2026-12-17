@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { api } from './lib/api';
+import { may } from "./lib/session";
+import type { Theme } from './lib/shell';
+
+import { FeedbackProvider } from './components/feedback';
+import Shell from './components/Shell';
 
 // Pages
 import Login from './pages/Login';
 import BootstrapSetup from './pages/BootstrapSetup';
-import Dashboard from './pages/Dashboard';
 import Projects from './pages/Projects';
 import ProjectDetail from './pages/ProjectDetail';
 import AdminUsers from './pages/AdminUsers';
@@ -13,11 +17,6 @@ import AuditLogs from './pages/AuditLogs';
 import ApiDocs from './pages/ApiDocs';
 import ApiTokens from './pages/ApiTokens';
 import Settings from './pages/Settings';
-
-interface SystemSettings {
-  theme: "system" | "light" | "dark";
-  keep_logs: boolean;
-}
 
 function AppRoutes() {
   const navigate = useNavigate();
@@ -29,9 +28,9 @@ function AppRoutes() {
     }
     return !!api.getSessionToken();
   });
-  const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
+  const [theme, setTheme] = useState<Theme>("system");
 
-  const applyTheme = (currentTheme: "system" | "light" | "dark") => {
+  const applyTheme = (currentTheme: Theme) => {
     const prefersDark = window.matchMedia(
       "(prefers-color-scheme: dark)",
     ).matches;
@@ -43,8 +42,8 @@ function AppRoutes() {
   // Initial theme load
   useEffect(() => {
     const loadTheme = async () => {
-      // If not authenticated, use system preference
-      if (!isAuthenticated) {
+      // Signed out, or a role that the API does not show the settings to: like the device.
+      if (!isAuthenticated || !may("admin")) {
         applyTheme("system");
         setTheme("system");
         return;
@@ -53,7 +52,7 @@ function AppRoutes() {
       try {
         const res = await api.getSettings();
         if (res.success && res.data) {
-          const settings = res.data as SystemSettings;
+          const settings = res.data as { theme: Theme };
           setTheme(settings.theme);
           applyTheme(settings.theme);
         } else {
@@ -114,7 +113,7 @@ function AppRoutes() {
         path="/dashboard"
         element={
           isAuthenticated ? (
-            <Dashboard
+            <Shell
               onLogout={() => setIsAuthenticated(false)}
               onThemeChange={(newTheme) => {
                 setTheme(newTheme);
@@ -128,14 +127,14 @@ function AppRoutes() {
       >
         <Route index element={<Navigate to="/dashboard/projects" replace />} />
         <Route path="projects" element={<Projects />} />
-        <Route path="projects/:id" element={<ProjectDetail />} />
+        <Route path="projects/:id/:tab?" element={<ProjectDetail />} />
         <Route path="admin-users" element={<AdminUsers />} />
         <Route path="audit-logs" element={<AuditLogs />} />
         <Route path="api-tokens" element={<ApiTokens />} />
         <Route path="api-docs" element={<ApiDocs />} />
-        <Route path="settings" element={<Settings />} />
+        <Route path="settings/:tab?" element={<Settings />} />
       </Route>
-      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   );
 }
@@ -143,7 +142,9 @@ function AppRoutes() {
 function App() {
   return (
     <BrowserRouter basename="/admin">
-      <AppRoutes />
+      <FeedbackProvider>
+        <AppRoutes />
+      </FeedbackProvider>
     </BrowserRouter>
   );
 }

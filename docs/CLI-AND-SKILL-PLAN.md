@@ -296,7 +296,7 @@ new version of the CLI. The CLI says when one is out.
    machine, and the access you are about to give: read only or read and write,
    one project or all, and for how long.
 3. You approve, and the CLI receives an ordinary API token. It is listed on the
-   **API Tokens** page and can be revoked there.
+   **API tokens** page and can be revoked there.
 
 The code lives for ten minutes and works once, and only its hash is stored. The
 page tells you to approve only a code that you see in your own terminal, because

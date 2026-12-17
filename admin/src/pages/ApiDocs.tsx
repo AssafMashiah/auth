@@ -1,238 +1,122 @@
-import { useState } from 'react';
+import { ChevronDown, Copy, Download } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { useFeedback } from '../components/feedback';
+import { Badge, PageHeader, cn } from '../components/ui';
 import { apiEndpoints, generatePostmanCollection, type APIEndpoint } from '../lib/api-docs';
+import { downloadFile } from '../lib/download';
+
+const METHOD_TONE = { GET: 'target', POST: 'ok', PUT: 'warn', DELETE: 'danger' } as const;
+const CATEGORIES = ['All', ...new Set(apiEndpoints.map((e) => e.category))];
 
 export default function ApiDocs() {
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
-  const [expandedEndpoint, setExpandedEndpoint] = useState<string | null>(null);
-  const [copiedPath, setCopiedPath] = useState<string | null>(null);
-
-  const categories = ['All', ...Array.from(new Set(apiEndpoints.map(e => e.category)))];
-
-  const filteredEndpoints = selectedCategory === 'All'
-    ? apiEndpoints
-    : apiEndpoints.filter(e => e.category === selectedCategory);
-
-  const handleDownloadPostman = () => {
-    const collection = generatePostmanCollection(window.location.origin);
-    const blob = new Blob([JSON.stringify(collection, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'auth-service-api.postman_collection.json';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
-
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedPath(id);
-    setTimeout(() => setCopiedPath(null), 2000);
-  };
-
-  const getMethodColor = (method: string) => {
-    switch (method) {
-      case 'GET': return 'badge badge-info';
-      case 'POST': return 'badge badge-success';
-      case 'PUT': return 'badge badge-warning';
-      case 'DELETE': return 'badge badge-error';
-      default: return 'badge badge-neutral';
-    }
-  };
+  const [category, setCategory] = useState('All');
+  const [query, setQuery] = useState('');
+  const wanted = query.trim().toLowerCase();
+  const shown = apiEndpoints.filter(
+    (e) => (category === 'All' || e.category === category) && `${e.method} ${e.path} ${e.title}`.toLowerCase().includes(wanted),
+  );
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-6">
+    <>
+      <PageHeader
+        title="API docs"
+        description="Every route of this service, with examples."
+        actions={
+          <button
+            type="button"
+            className="btn"
+            onClick={() => downloadFile('auth.postman_collection.json', 'application/json', JSON.stringify(generatePostmanCollection(window.location.origin), null, 2))}
+          >
+            <Download className="h-4 w-4" aria-hidden />
+            Postman collection
+          </button>
+        }
+      />
+      <div className="mb-4 flex flex-wrap gap-2">
+        <input type="search" aria-label="Find a route" placeholder="Find a route" value={query} onChange={(e) => setQuery(e.target.value)} className="input sm:max-w-xs" />
+        <select aria-label="Group" value={category} onChange={(e) => setCategory(e.target.value)} className="input sm:w-56">
+          {CATEGORIES.map((name) => <option key={name} value={name}>{name === 'All' ? 'All groups' : name}</option>)}
+        </select>
+      </div>
+      <div className="card divide-y divide-border overflow-hidden">
+        {shown.map((endpoint) => <Endpoint key={`${endpoint.method} ${endpoint.path}`} endpoint={endpoint} />)}
+        {shown.length === 0 && <p className="p-10 text-center text-muted">No route matches</p>}
+      </div>
+    </>
+  );
+}
+
+function Endpoint({ endpoint }: { endpoint: APIEndpoint }) {
+  return (
+    <details className="group">
+      <summary className="flex list-none items-center gap-3 px-5 py-3 hover:bg-fg-soft [&::-webkit-details-marker]:hidden">
+        <span className="w-[68px] shrink-0"><Badge tone={METHOD_TONE[endpoint.method]}>{endpoint.method}</Badge></span>
+        <code className="mono min-w-0 flex-1 break-all">{endpoint.path}</code>
+        <span className="hidden text-sm text-muted lg:block">{endpoint.title}</span>
+        <ChevronDown className="h-4 w-4 shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className="space-y-5 border-t border-border bg-bg p-5">
         <div>
-          <h1 className="text-2xl font-bold text-text-primary">API Documentation</h1>
-          <p className="text-text-secondary mt-1">Complete API reference for the authentication service</p>
+          <h2 className="font-medium">{endpoint.title}</h2>
+          <p className="mt-1 text-sm text-muted">{endpoint.description}</p>
         </div>
-        <button
-          onClick={handleDownloadPostman}
-          className="btn btn-primary flex items-center"
-        >
-          <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-          </svg>
-          Download Postman Collection
-        </button>
+        {endpoint.authentication && endpoint.authentication !== 'None' && (
+          <Part title="Signed in with"><Badge tone="accent">{endpoint.authentication}</Badge></Part>
+        )}
+        {endpoint.headers && (
+          <Part title="Headers"><Code text={Object.entries(endpoint.headers).map(([key, value]) => `${key}: ${value}`).join('\n')} /></Part>
+        )}
+        {endpoint.requestBody && (
+          <Part title="Request body">
+            {endpoint.requestBody.schema && (
+              <dl className="mono mb-3 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1">
+                {Object.entries(endpoint.requestBody.schema).map(([key, type]) => (
+                  <div key={key} className="contents"><dt className="text-accent">{key}</dt><dd className="text-muted">{String(type)}</dd></div>
+                ))}
+              </dl>
+            )}
+            <Code text={JSON.stringify(endpoint.requestBody.example, null, 2)} />
+          </Part>
+        )}
+        {endpoint.responses.map((response, i) => (
+          <Part
+            key={i}
+            title={<span className={cn(response.status < 400 ? 'text-ok' : 'text-danger')}>{response.status} {response.description}</span>}
+          >
+            {response.example != null && <Code text={JSON.stringify(response.example, null, 2)} />}
+          </Part>
+        ))}
+        <Part title="cURL"><Code text={generateCurlCommand(endpoint)} /></Part>
       </div>
+    </details>
+  );
+}
 
-      {/* Category Filter */}
-      <div className="mb-6">
-        <div className="flex flex-wrap gap-2">
-          {categories.map(category => (
-            <button
-              key={category}
-              onClick={() => setSelectedCategory(category)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                selectedCategory === category
-                  ? 'btn btn-primary'
-                  : 'btn btn-ghost bg-base-200 text-text-secondary hover:bg-base-300'
-              }`}
-            >
-              {category}
-            </button>
-          ))}
-        </div>
-      </div>
+function Part({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <section>
+      <h3 className="mb-1.5 text-xs font-medium text-muted">{title}</h3>
+      {children}
+    </section>
+  );
+}
 
-      {/* API Endpoints */}
-      <div className="space-y-4">
-        {filteredEndpoints.map((endpoint, index) => {
-          const endpointId = `${endpoint.method}-${endpoint.path}`;
-          const isExpanded = expandedEndpoint === endpointId;
-
-          return (
-            <div key={index} className="card overflow-hidden p-0">
-              {/* Endpoint Header */}
-              <button
-                onClick={() => setExpandedEndpoint(isExpanded ? null : endpointId)}
-                className="w-full p-4 flex items-center justify-between hover:bg-hover transition-colors text-left"
-              >
-                <div className="flex items-center space-x-4 flex-1">
-                  <span className={`px-3 py-1 rounded-md text-xs font-bold ${getMethodColor(endpoint.method)}`}>
-                    {endpoint.method}
-                  </span>
-                  <code className="text-sm font-mono text-text-primary">{endpoint.path}</code>
-                  <span className="text-text-secondary hidden md:block">{endpoint.title}</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <span className="text-xs px-2 py-1 bg-base-200 text-text-secondary rounded">
-                    {endpoint.category}
-                  </span>
-                  <svg
-                    className={`w-5 h-5 text-text-secondary transition-transform ${isExpanded ? 'transform rotate-180' : ''}`}
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                  </svg>
-                </div>
-              </button>
-
-              {/* Expanded Content */}
-              {isExpanded && (
-                <div className="border-t border-border p-6 bg-base-50 space-y-6">
-                  {/* Description */}
-                  <div>
-                    <h3 className="font-semibold text-text-primary mb-2">{endpoint.title}</h3>
-                    <p className="text-text-secondary text-sm">{endpoint.description}</p>
-                  </div>
-
-                  {/* Authentication */}
-                  {endpoint.authentication && (
-                    <div>
-                      <h4 className="text-sm font-semibold text-text-secondary mb-2">Authentication</h4>
-                      <span className="inline-flex items-center px-3 py-1 rounded-md text-sm bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300">
-                        {endpoint.authentication}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Headers */}
-                  {endpoint.headers && (
-                    <div>
-                      <h4 className="text-sm font-semibold text-text-secondary mb-2">Headers</h4>
-                      <div className="bg-gray-900 rounded-lg p-4 text-sm font-mono text-gray-100 overflow-x-auto">
-                        {Object.entries(endpoint.headers).map(([key, value]) => (
-                          <div key={key} className="mb-1">
-                            <span className="text-blue-400">{key}</span>: <span className="text-green-400">"{value}"</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Request Body */}
-                  {endpoint.requestBody && (
-                    <div>
-                      <h4 className="text-sm font-semibold text-text-secondary mb-2">Request Body</h4>
-                      {endpoint.requestBody.schema && (
-                        <div className="mb-3">
-                          <p className="text-xs text-text-secondary mb-2">Schema:</p>
-                          <div className="bg-base-100 border border-border rounded-lg p-3 text-sm space-y-1">
-                            {Object.entries(endpoint.requestBody.schema).map(([key, type]) => (
-                              <div key={key} className="font-mono">
-                                <span className="text-primary">{key}</span>: <span className="text-text-secondary">{type as string}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      <div className="relative">
-                        <div className="absolute top-2 right-2">
-                          <button
-                            onClick={() => copyToClipboard(JSON.stringify(endpoint.requestBody?.example, null, 2), `req-${endpointId}`)}
-                            className="px-2 py-1 bg-gray-800 hover:bg-gray-700 text-white text-xs rounded"
-                          >
-                            {copiedPath === `req-${endpointId}` ? 'Copied!' : 'Copy'}
-                          </button>
-                        </div>
-                        <pre className="bg-gray-900 rounded-lg p-4 text-sm text-gray-100 overflow-x-auto">
-                          {JSON.stringify(endpoint.requestBody.example, null, 2)}
-                        </pre>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Responses */}
-                  <div>
-                    <h4 className="text-sm font-semibold text-text-secondary mb-3">Responses</h4>
-                    <div className="space-y-4">
-                      {endpoint.responses.map((response, idx) => (
-                        <div key={idx} className="border border-border rounded-lg overflow-hidden">
-                          <div className={`px-4 py-2 ${response.status >= 200 && response.status < 300 ? 'bg-success/10' : 'bg-danger/10'}`}>
-                            <div className="flex items-center justify-between">
-                              <span className={`font-semibold ${response.status >= 200 && response.status < 300 ? 'text-success' : 'text-danger'}`}>
-                                {response.status} {response.description}
-                              </span>
-                              <button
-                                onClick={() => copyToClipboard(JSON.stringify(response.example, null, 2), `res-${endpointId}-${idx}`)}
-                                className="px-2 py-1 bg-base-100 border border-border hover:bg-hover text-text-secondary text-xs rounded transition-colors"
-                              >
-                                {copiedPath === `res-${endpointId}-${idx}` ? 'Copied!' : 'Copy'}
-                              </button>
-                            </div>
-                          </div>
-                          <div className="bg-gray-900 p-4">
-                            <pre className="text-sm text-gray-100 overflow-x-auto">
-                              {JSON.stringify(response.example, null, 2)}
-                            </pre>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* cURL Example */}
-                  <div>
-                    <h4 className="text-sm font-semibold text-text-secondary mb-2">cURL Example</h4>
-                    <div className="relative">
-                      <div className="absolute top-2 right-2">
-                        <button
-                          onClick={() => {
-                            const curlCommand = generateCurlCommand(endpoint);
-                            copyToClipboard(curlCommand, `curl-${endpointId}`);
-                          }}
-                          className="px-2 py-1 bg-gray-800 hover:bg-gray-700 text-white text-xs rounded"
-                        >
-                          {copiedPath === `curl-${endpointId}` ? 'Copied!' : 'Copy'}
-                        </button>
-                      </div>
-                      <pre className="bg-gray-900 rounded-lg p-4 text-sm text-green-400 overflow-x-auto">
-                        {generateCurlCommand(endpoint)}
-                      </pre>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+function Code({ text }: { text: string }) {
+  const { toast } = useFeedback();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('ok', 'Copied');
+    } catch {
+      toast('error', 'This was not copied');
+    }
+  };
+  return (
+    <div className="relative">
+      <pre className="mono overflow-x-auto rounded border border-border bg-surface p-4 pr-12">{text}</pre>
+      <button type="button" aria-label="Copy" title="Copy" onClick={copy} className="btn btn-ghost btn-sm absolute right-2 top-2 w-8 bg-surface px-0">
+        <Copy className="h-4 w-4" aria-hidden />
+      </button>
     </div>
   );
 }
