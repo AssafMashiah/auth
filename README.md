@@ -77,10 +77,10 @@ prints a prompt that has your coding agent write the sign-in pages. It shows eve
 
 ### 3. Sign people in
 
-Every route of a project starts with `/api/auth/<project id>`. This signs somebody in from the server of your app:
+Every route of a project starts with `/api/auth/<project id>`. The sign-in form calls it from the browser:
 
 ```ts
-const base = `${process.env.AUTH_URL}/api/auth/${process.env.AUTH_PROJECT_ID}`;
+const base = `${AUTH_URL}/api/auth/${AUTH_PROJECT_ID}`;
 
 const response = await fetch(`${base}/login`, {
   method: 'POST',
@@ -91,7 +91,10 @@ const { success, data, error } = await response.json();
 // data: { user, accessToken, refreshToken }
 ```
 
-Send the access token with each request, and ask who it belongs to:
+Send passwords from the browser and not through your own server. The service blocks an address after a few failed
+sign-ins, and behind your server all of your users share one address.
+
+Your server asks the service who an access token belongs to:
 
 ```ts
 const me = await fetch(`${base}/me`, { headers: { Authorization: `Bearer ${accessToken}` } });
