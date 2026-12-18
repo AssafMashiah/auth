@@ -398,9 +398,8 @@ app.delete('/api/admin/tokens/current', adminAuthMiddleware, async (c) => {
   return c.json({ success: true, message: 'Token revoked' });
 });
 
-// End any of your tokens, or anybody's for a super admin. A token that may write can do this too: ending a
-// token gives nobody more access, and a lost one has to be easy to stop.
-app.delete('/api/admin/tokens/:id', adminAuthMiddleware, async (c) => {
+// End any of your tokens, or anybody's for a super admin
+app.delete('/api/admin/tokens/:id', adminAuthMiddleware, requireBrowserSession, async (c) => {
   const admin = c.get('admin');
   const ownerId = admin.role === 'super_admin' ? undefined : admin.id;
   await adminApiTokenService.revoke(c.env, c.req.param('id'), admin.id, ownerId);

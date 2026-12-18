@@ -148,10 +148,9 @@ their project offers today.
 ## Phase 3: CLI
 
 Status: doing. The first version is built: sign-in and the named commands. It is
-on the dev Worker since 2026-12-18, where a Google sign-in through
-`authctl login` is still to be tried. Production does not have it yet. Usage is
-in [cli/README.md](../cli/README.md), and "Order of work" below says what is
-left.
+on the dev Worker since 2026-12-18, where `authctl login` with Google and the
+approval page worked the same day. Production does not have it yet. Usage is in
+[cli/README.md](../cli/README.md), and "Order of work" below says what is left.
 
 `authctl` should feel like the Auth0 CLI and the PostHog wizard: one command
 gets a person from nothing to working sign-in, every command asks for what is
@@ -327,7 +326,7 @@ this kind of sign-in can be abused by sending somebody else a code.
 
 | Step | Contents | Status |
 | --- | --- | --- |
-| 3.1 | Sign-in from a terminal: table, routes, page, `login`, `logout`, `whoami` | doing: built, Google sign-in on dev to be tried |
+| 3.1 | Sign-in from a terminal: table, routes, page, `login`, `logout`, `whoami` | done on dev, not in production yet |
 | 3.2 | `authctl api`, output, prompts, agent mode, exit codes | doing: `--json`, `--dry-run`, hidden prompts and exit codes 0 to 2 are built |
 | 3.3 | Named commands for projects, users, providers, templates, email, logs | doing: all built, with the differences below |
 | 3.4 | Phase 4 for web origins | todo |
@@ -350,7 +349,6 @@ changed to match the design or kept on purpose, see question 10.
 | `show`, `use` and `logs list` | `get`, `envs use` and `audit` |
 | `auth.json` in the app names the project | `--project` on each command |
 | Creating a token stays in the browser | `tokens create` opens the same approval page, so an admin still approves each token |
-| Revoking another token needs a browser | A token that may write, and is not limited to a project, can end other tokens. The **API tokens** page now covers a lost token, see question 11 |
 | `@clack/prompts` for questions | No dependencies, and it runs from source on Node 24 with no build |
 
 A new default email provider also takes over from the one before. Earlier, both
@@ -453,12 +451,14 @@ The CLI tests are in `test/cli/`. `npm run type-check` covers `src/` and `cli/`.
 9. How long should a sign-in from the terminal last? This plan uses 90 days,
    the same as any other token.
 10. Should the sign-in change to the short code you compare, or stay as built?
-    The built one cannot be abused by sending somebody else a code. The short
-    code is easier on a machine without a browser.
-11. Should a token be able to end other tokens, or should that go back to the
-    browser only?
+    The built one is harder to abuse: the code goes back to the computer of the
+    admin who approved, or that admin has to copy it by hand. The short code is
+    easier on a machine without a browser.
 
 Answered on 2026-12-17: the MCP server and the CLI both stay, and the CLI
 follows the experience of Auth0 and PostHog.
+
+Answered on 2026-12-18: only a signed-in browser ends other tokens. `logout`
+still ends its own.
 
 <!-- markdownlint-configure-file {"MD013": {"tables": false}} -->

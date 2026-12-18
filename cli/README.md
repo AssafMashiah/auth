@@ -48,7 +48,7 @@ export AUTHCTL_TOKEN=aat_...
 - `--yes` skips the question before a delete. Without somebody at the keyboard, a delete needs it.
 - The exit code is 0 when it worked, 1 when the service refused or failed, and 2 when the command was wrong.
 
-`authctl tokens list` shows every token, and `authctl tokens revoke TOKEN_ID` ends one.
+`authctl tokens list` shows every token. To end one, open **API tokens** in the admin.
 
 ## Set up an app
 
@@ -81,6 +81,7 @@ of the shell history.
 
 `authctl --help` lists every command, and `authctl COMMAND --help` shows its flags.
 
-Adding, changing or removing an admin and showing a JWT secret need a signed-in browser. Use the admin for those.
+Ending another token, adding, changing or removing an admin, and showing a JWT secret need a signed-in browser. Use the
+admin for those.
 
 <!-- markdownlint-configure-file {"MD013": {"line_length": 120, "tables": false, "code_blocks": false}} -->

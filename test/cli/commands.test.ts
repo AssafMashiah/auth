@@ -270,14 +270,6 @@ describe('authctl commands', () => {
     expect((await ok('admins list')).map((a: any) => a.email)).toEqual(['root@example.com']);
   });
 
-  it('ends another token', async () => {
-    const other = await f.token('root', { name: 'old laptop' });
-    const { id } = (await ok('tokens list')).find((t: any) => t.name === 'old laptop');
-    await ok(`tokens revoke ${id} --yes`);
-    f.shell.AUTHCTL_TOKEN = other;
-    expect((await f.cli(['projects', 'list'])).code).toBe(1);
-  });
-
   it('never repeats a password that was typed as an argument', async () => {
     const result = await f.cli(['users', 'create', '--project', 'app_one', '--email', 'a@example.com', '--password', 'hush-hush']);
     expect(result.code).toBe(2);

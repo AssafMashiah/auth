@@ -135,15 +135,4 @@ Give it to the other side as AUTHCTL_TOKEN, together with AUTHCTL_URL.
   },
 };
 
-const tokensRevoke: Command = {
-  name: 'tokens revoke',
-  args: ['TOKEN_ID'],
-  summary: 'End a token at once',
-  async run(context, id) {
-    await context.confirm('Whatever uses this token stops working.');
-    await context.api.send('DELETE', `/tokens/${encodeURIComponent(id)}`);
-    context.print({ id, revoked: true }, 'The token is ended.');
-  },
-};
-
-export const account = [login, logout, whoami, envsList, envsUse, tokensList, tokensCreate, tokensRevoke];
+export const account = [login, logout, whoami, envsList, envsUse, tokensList, tokensCreate];

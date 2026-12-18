@@ -160,4 +160,11 @@ describe('authctl login', () => {
     expect(list.json.map((t: any) => t.name)).toContain('agent');
     expect(list.out).not.toContain(result.json.token);
   });
+
+  it('leaves ending another token to the admin in the browser', async () => {
+    await login();
+    const result = await f.cli(['tokens', 'revoke', 'some-id', '--yes']);
+    expect(result.code).toBe(2);
+    expect(f.calls.filter((call: any) => JSON.stringify(call).includes('DELETE'))).toEqual([]);
+  });
 });

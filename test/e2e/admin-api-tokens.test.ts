@@ -201,17 +201,11 @@ describe('admin API tokens', () => {
       expect((await api.asToken(value, 'GET', '/whoami')).status).toBe(401);
     });
 
-    it('lets a token that may write end the others of its owner, and no weaker one', async () => {
-      const weak = [await token('editor', { scope: 'read' }), await token('editor', { projectId: 'app_one' })];
-      const strong = await token('editor');
-      const lost = await token('editor', { name: 'lost' });
-      const { id } = tokenRow();
-      for (const value of weak) expect((await api.asToken(value, 'DELETE', `/tokens/${id}`)).status).toBe(403);
-      expect((await api.asToken(strong, 'DELETE', `/tokens/${id}`)).status).toBe(200);
-      expect((await api.asToken(lost, 'GET', '/whoami')).status).toBe(401);
-
-      await token('root');
-      expect((await api.asToken(strong, 'DELETE', `/tokens/${tokenRow().id}`)).status).toBe(404);
+    it('needs a signed-in admin to end another token: a leaked one cannot cut off the rest', async () => {
+      const leaked = await token('root');
+      const other = await token('root', { name: 'other' });
+      expect((await api.asToken(leaked, 'DELETE', `/tokens/${tokenRow().id}`)).status).toBe(403);
+      expect((await api.asToken(other, 'GET', '/whoami')).status).toBe(200);
     });
 
     it('leaves the tokens of others alone, except for a super admin', async () => {
