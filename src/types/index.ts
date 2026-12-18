@@ -118,6 +118,7 @@ export interface Project {
   userTableName: string;
   siteUrl: string | null;
   redirectUrls: string | null;
+  webOrigins: string | null;
   createdAt: string;
   updatedAt: string;
   createdBy: string | null;
@@ -131,6 +132,7 @@ export interface CreateProjectData {
   refreshTokenExpirySeconds?: number;
   siteUrl?: string;
   redirectUrls?: string[];
+  webOrigins?: string[];
   createdBy?: string;
 }
 

@@ -274,7 +274,15 @@ describe('the MCP server', () => {
       env.CLIENT_ORIGINS = 'https://other.example.com';
       const client = await connect(await token('root'));
       const { body } = await call(client, 'get_integration_guide', { projectId: 'app_one' });
-      expect(body.missing.join(' ')).toContain('CLIENT_ORIGINS');
+      expect(body.missing.join(' ')).toContain('webOrigins');
+    });
+
+    it('counts the web origins of the project itself', async () => {
+      env.CLIENT_ORIGINS = 'https://other.example.com';
+      sqlite.prepare("UPDATE projects SET web_origins = ? WHERE id = 'app_one'").run('["https://app.example.com"]');
+      const { body } = await call(await connect(await token('root')), 'get_integration_guide', { projectId: 'app_one' });
+      expect(body.missing.join(' ')).not.toContain('webOrigins');
+      expect(body.project.webOrigins).toEqual(['https://app.example.com']);
     });
 
     it('refuses a project that is not there', async () => {

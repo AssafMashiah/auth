@@ -16,6 +16,7 @@ const editable = (project: Project) => ({
   enabled: project.enabled,
   siteUrl: project.siteUrl || null,
   redirectUrls: project.redirectUrls?.length ? project.redirectUrls : null,
+  webOrigins: project.webOrigins?.length ? project.webOrigins : null,
 });
 
 export function OverviewTab({ project }: { project: Project }) {
@@ -28,9 +29,11 @@ export function OverviewTab({ project }: { project: Project }) {
   const [enabled, setEnabled] = useState(project.enabled);
   const [siteUrl, setSiteUrl] = useState(project.siteUrl ?? '');
   const [redirectUrls, setRedirectUrls] = useState(project.redirectUrls?.join('\n') ?? '');
+  const [webOrigins, setWebOrigins] = useState(project.webOrigins?.join('\n') ?? '');
   const [saving, setSaving] = useState(false);
 
   const urls = lines(redirectUrls);
+  const origins = lines(webOrigins);
   const changes = changedFields(editable(project), {
     name,
     description,
@@ -38,6 +41,7 @@ export function OverviewTab({ project }: { project: Project }) {
     enabled,
     siteUrl: siteUrl.trim() || null,
     redirectUrls: urls.length ? urls : null,
+    webOrigins: origins.length ? origins : null,
   });
   const edited = Object.keys(changes).length > 0;
 
@@ -113,6 +117,9 @@ export function OverviewTab({ project }: { project: Project }) {
             </Field>
             <Field label="Redirect URLs" hint="Where a link in an email may lead. One per line">
               <textarea className="input mono" rows={4} value={redirectUrls} onChange={(e) => setRedirectUrls(e.target.value)} placeholder="https://myapp.com/verify-email" />
+            </Field>
+            <Field label="Web addresses" hint="Web apps that may sign people in from the browser. No path, one per line">
+              <textarea className="input mono" rows={3} value={webOrigins} onChange={(e) => setWebOrigins(e.target.value)} placeholder="https://myapp.com" />
             </Field>
             <div className="border-t border-border pt-5">
               <Toggle label="Project is on" hint="Off, nobody can register or sign in with a password" checked={enabled} onChange={setEnabled} />

@@ -1,4 +1,5 @@
 import { Context, Next } from 'hono';
+import { projectService } from '../services/project-service';
 import type { Env } from '../types';
 
 /**
@@ -9,6 +10,9 @@ import type { Env } from '../types';
  *     and the admin UI. Credentials are required.
  *   - CLIENT_ORIGINS (comma-separated): tenant app origins permitted to call
  *     /api/auth/* (login, register, refresh, oauth, etc.) with credentials.
+ *
+ * A project adds its own web origins to the second list (projects.web_origins).
+ * Those open /api/auth/<that project>/* and no other project.
  *
  * Allowlist scope is bound to the request path - CLIENT_ORIGINS applies
  * ONLY within /api/auth/ and ADMIN_DOMAIN applies ONLY within /api/admin/.
@@ -43,6 +47,21 @@ function appendVaryDimension(c: Context, dimension: string): void {
   c.header('Vary', parts.join(', '));
 }
 
+/** The project of a path under /api/auth/, or nothing. */
+const projectOf = (path: string) => /^\/api\/auth\/([^/]+)\//.exec(path)?.[1];
+
+/** Ask the project about an origin that the Worker does not know. Without an answer it is refused. */
+async function projectAllows(env: Env, path: string, origin: string): Promise<boolean> {
+  const projectId = projectOf(path);
+  if (!projectId) return false;
+  try {
+    return await projectService.allowsOrigin(env, decodeURIComponent(projectId), origin);
+  } catch (error) {
+    console.error('Could not read the web origins of a project:', error);
+    return false;
+  }
+}
+
 export async function corsMiddleware(c: Context<{ Bindings: Env }>, next: Next) {
   const origin = c.req.header('Origin');
   const adminOrigins = parseOrigins(c.env.ADMIN_DOMAIN);
@@ -65,7 +84,7 @@ export async function corsMiddleware(c: Context<{ Bindings: Env }>, next: Next) 
   const allowed =
     !!origin &&
     ((isAdminPath && adminOrigins.includes(origin)) ||
-      (isAuthPath && clientOrigins.includes(origin)));
+      (isAuthPath && (clientOrigins.includes(origin) || await projectAllows(c.env, path, origin))));
 
   if (allowed) {
     c.header('Access-Control-Allow-Origin', origin);

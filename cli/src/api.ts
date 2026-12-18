@@ -1,5 +1,6 @@
 import { CliError, notSignedIn } from './errors.ts';
 import type { Io } from './io.ts';
+import { rpc } from './mcp.ts';
 
 /** A write that --dry-run held back. */
 export class DryRun extends Error {
@@ -97,6 +98,11 @@ export class Api {
   /** A POST that only reads, so it also runs with --dry-run. */
   ask<T = any>(path: string, body: unknown): Promise<Answer<T>> {
     return this.request('POST', path, body);
+  }
+
+  /** The MCP server of the service, which knows every tool it has. */
+  rpc<T>(method: string, params: object): Promise<T> {
+    return rpc<T>(this.io, { url: this.url, token: this.token }, method, params);
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<Answer<T>> {

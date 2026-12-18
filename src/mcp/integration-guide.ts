@@ -26,6 +26,7 @@ export function integrationGuide(input: {
       environment: project.environment,
       siteUrl: project.siteUrl ?? null,
       redirectUrls,
+      webOrigins: project.webOrigins ?? [],
       accessTokenSeconds: project.jwtExpirySeconds,
       refreshTokenSeconds: project.refreshTokenExpirySeconds,
     },
@@ -61,10 +62,10 @@ function whatIsMissing(
   if (project.enabled === false) missing.push('The project is switched off.');
   if (!project.siteUrl) {
     missing.push('siteUrl is not set, so emails may have no page to link to. Set it with update_project.');
-  } else if (!clientOrigins.split(',').map(each => each.trim()).includes(new URL(project.siteUrl).origin)) {
+  } else if (![...clientOrigins.split(',').map(each => each.trim()), ...(project.webOrigins ?? [])].includes(new URL(project.siteUrl).origin)) {
     missing.push(
-      `${new URL(project.siteUrl).origin} is not in CLIENT_ORIGINS, so a browser on that site cannot call the service. ` +
-      'It is a setting of the Worker: ask the owner of the service to add it and deploy. Native apps and backends do not need it.',
+      `${new URL(project.siteUrl).origin} is not in webOrigins, so a browser on that site cannot call the service. ` +
+      'Add it with update_project, together with the ones that are there. Native apps and backends do not need it.',
     );
   }
   if (providers && !providers.some(provider => provider.enabled)) {

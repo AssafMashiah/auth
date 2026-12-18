@@ -151,6 +151,7 @@ class ApiClient {
     enabled: boolean;
     siteUrl: string | null;
     redirectUrls: string[] | null;
+    webOrigins: string[] | null;
   }>) {
     return this.request<any>(`/admin/projects/${id}`, {
       method: 'PUT',

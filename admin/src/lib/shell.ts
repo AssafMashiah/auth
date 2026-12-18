@@ -12,6 +12,7 @@ export interface Project {
   userTableName: string;
   siteUrl?: string | null;
   redirectUrls?: string[] | null;
+  webOrigins?: string[] | null;
   createdAt: string;
   updatedAt: string;
 }

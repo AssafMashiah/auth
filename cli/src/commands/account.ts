@@ -1,9 +1,9 @@
 import { call } from '../api.ts';
 import type { Command, Context } from '../command.ts';
-import { readConfig, serviceUrl, writeConfig } from '../config.ts';
+import { forget, keep, readConfig, serviceUrl, tokenOf, writeConfig } from '../config.ts';
 import { CliError, UsageError } from '../errors.ts';
 import { fields, plain, table } from '../format.ts';
-import { TOKEN_FLAGS, endToken, requestToken } from '../login.ts';
+import { TOKEN_FLAGS, endToken, requestToken, type TokenWish } from '../login.ts';
 
 interface Who {
   admin: { id: string; email: string; displayName: string | null; role: string };
@@ -11,6 +11,20 @@ interface Who {
 }
 
 const reach = (token: { projectId: string | null }) => token.projectId ?? 'every project';
+
+/** Get a token through the browser and keep it under a name. It takes the place of the one before. */
+export async function signIn(context: Context, name: string, address: string, wish?: TokenWish) {
+  const { io } = context;
+  const url = serviceUrl(address);
+  if (!/^[\w.-]+$/.test(name)) throw new UsageError('--env is letters, digits, dots, - and _');
+  const token = await requestToken(context, url, wish);
+  const { data: who } = await call<Who>(io, url, 'GET', '/api/admin/whoami', { token: token.token });
+  const before = readConfig(io).envs[name];
+  const old = before && tokenOf(io, name, before);
+  keep(io, name, { url, token: token.token });
+  if (old) await endToken(io, { url: before.url, token: old });
+  return { url, token, who };
+}
 
 const login: Command = {
   name: 'login',
@@ -25,18 +39,9 @@ Each service has a name. The first one is called production.
     const { io } = context;
     const config = readConfig(io);
     const name = context.text('env') ?? config.current ?? 'production';
-    const before = config.envs[name];
-    const address = context.text('url') ?? io.env.AUTHCTL_URL ?? before?.url;
-    if (!address) throw new UsageError('login needs --url the first time');
-    const url = serviceUrl(address);
-
-    const token = await requestToken(context, url);
-    const { data: who } = await call<Who>(io, url, 'GET', '/api/admin/whoami', { token: token.token });
-    writeConfig(io, {
-      current: config.current ?? name,
-      envs: { ...config.envs, [name]: { url, token: token.token } },
-    });
-    if (before) await endToken(io, before);
+    const address = context.text('url') ?? io.env.AUTHCTL_URL ?? config.envs[name]?.url
+      ?? await context.needed('url', 'Address of the service', 'The first login');
+    const { url, token, who } = await signIn(context, name, address);
 
     context.print({ env: name, url, ...who }, `Signed in to ${name} (${url}) as ${plain(who.admin.email)}.
 The token works for ${reach(token)} until ${token.expiresAt.slice(0, 10)}.`);
@@ -54,13 +59,14 @@ const logout: Command = {
     if (!name || !target) throw new CliError(name ? `You are not signed in to ${name}.` : 'You are not signed in.');
     if (context.dryRun) throw new UsageError('logout has no dry run');
 
-    const ended = await endToken(io, target);
-    const { [name]: _gone, ...envs } = config.envs;
-    writeConfig(io, { ...(config.current !== name && { current: config.current }), envs });
+    const token = tokenOf(io, name, target);
+    const ended = token ? await endToken(io, { url: target.url, token }) : true;
+    forget(io, name);
     if (!ended) {
       throw new CliError(`Forgot the token of ${name}, but ${target.url} did not end it. It works until it expires.`);
     }
-    context.print({ env: name }, `Signed out of ${name}.`);
+    context.print({ env: name, ended: Boolean(token) }, token ? `Signed out of ${name}.`
+      : `Forgot ${name}. Its token was gone from the keychain, so end it in the admin under API tokens.`);
   },
 };
 
@@ -94,6 +100,8 @@ const envsList: Command = {
 
 const envsUse: Command = {
   name: 'envs use',
+  aliases: ['use'],
+  picks: { NAME: (context) => Object.keys(readConfig(context.io).envs).sort().map((value) => ({ value })) },
   args: ['NAME'],
   summary: 'Choose the service that commands use without --env',
   async run(context, name) {

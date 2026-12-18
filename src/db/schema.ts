@@ -48,6 +48,9 @@ export const projects = sqliteTable('projects', {
   // Similar to Supabase's redirect URL allowlist for additional security
   redirectUrls: text('redirect_urls'),
 
+  // Web addresses that may call the sign-in routes of this project from a browser (JSON array string)
+  webOrigins: text('web_origins'),
+
   // Timestamps
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
@@ -217,6 +220,7 @@ export const auditLogs = sqliteTable('audit_logs', {
   eventTypeIdx: index('idx_audit_logs_event_type').on(table.eventType, table.createdAt),
   userIdx: index('idx_audit_logs_user').on(table.userId, table.createdAt),
   adminIdx: index('idx_audit_logs_admin').on(table.adminUserId, table.createdAt),
+  createdIdx: index('idx_audit_logs_created').on(table.createdAt),
 }));
 
 // ============================================================

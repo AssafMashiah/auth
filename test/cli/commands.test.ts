@@ -48,7 +48,7 @@ describe('authctl commands', () => {
       expect(bare.endpoints.login).toBe('POST https://auth.example.com/api/auth/app_one/login');
       expect(bare.missing.join('\n')).toMatch(/redirect URL/);
       expect(bare.missing.join('\n')).toMatch(/email provider/i);
-      expect(bare.missing.join('\n')).not.toMatch(/CLIENT_ORIGINS/);
+      expect(bare.missing.join('\n')).not.toMatch(/from a browser/);
 
       await ok('projects update app_one --redirect-url https://other.example.com/callback');
       await ok('providers set google --project app_one --client-id gid --client-secret-stdin', { input: 's' });
@@ -57,7 +57,7 @@ describe('authctl commands', () => {
         name: 'google', enabled: true, clientId: 'gid',
         startUrl: 'https://auth.example.com/api/auth/app_one/oauth/google',
       }]);
-      expect(full.missing.join('\n')).toMatch(/https:\/\/other\.example\.com.*CLIENT_ORIGINS/);
+      expect(full.missing.join('\n')).toMatch(/https:\/\/other\.example\.com may not call the service from a browser.*--add-web-origin/);
       expect(full.missing.join('\n')).not.toMatch(/redirect URL/);
     });
 

@@ -104,7 +104,7 @@ describe('authctl login', () => {
     expect(tokenRows()[0].revoked_at).toBeTruthy();
     expect(config().envs).toEqual({});
     const after = await f.cli(['projects', 'list']);
-    expect(after.code).toBe(1);
+    expect(after.code).toBe(3);
     expect(after.err).toContain('authctl login');
   });
 

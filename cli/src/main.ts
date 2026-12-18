@@ -3,8 +3,10 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { text } from 'node:stream/consumers';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Writable } from 'node:stream';
 import type { Io } from './io.ts';
+import { macKeychain } from './keychain.ts';
 import { run } from './run.ts';
 
 /** Ask on the terminal. What is typed for a secret is not shown. Questions go to stderr, so stdout stays clean. */
@@ -36,12 +38,15 @@ function open(url: string): void {
 const io: Io = {
   env: process.env,
   home: homedir(),
+  cwd: process.cwd(),
+  keychain: process.platform === 'darwin' && process.env.AUTHCTL_KEYCHAIN !== '0' ? macKeychain() : undefined,
   interactive: Boolean(process.stdin.isTTY && process.stderr.isTTY),
   out: (value) => { process.stdout.write(value); },
   err: (value) => { process.stderr.write(value); },
   stdin: () => text(process.stdin),
   ask,
   open,
+  sleep: (ms) => sleep(ms),
   fetch: (url, init) => fetch(url, init),
 };
 

@@ -1,5 +1,5 @@
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, desc } from 'drizzle-orm';
+import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
 import { auditLogs } from '../db/schema';
 import type { Env, CreateAuditLogData, AuditLog } from '../types';
 import { getTimestamp } from '../utils/helpers';
@@ -49,42 +49,25 @@ export class AuditService {
   ): Promise<AuditLog[]> {
     const db = drizzle(env.DB);
 
-    let query = db.select().from(auditLogs);
+    // The database filters, so that a call costs the rows it answers with and not the whole log.
+    const rows = await db
+      .select()
+      .from(auditLogs)
+      .where(and(
+        filters?.projectId ? eq(auditLogs.projectId, filters.projectId) : undefined,
+        filters?.eventType ? eq(auditLogs.eventType, filters.eventType as typeof auditLogs.$inferSelect.eventType) : undefined,
+        filters?.adminUserId ? eq(auditLogs.adminUserId, filters.adminUserId) : undefined,
+        filters?.userId ? eq(auditLogs.userId, filters.userId) : undefined,
+        filters?.startDate ? gte(auditLogs.createdAt, filters.startDate) : undefined,
+        filters?.endDate ? lte(auditLogs.createdAt, filters.endDate) : undefined,
+      ))
+      // Times are whole seconds. The row id puts entries of the same second in order.
+      .orderBy(desc(auditLogs.createdAt), desc(sql`rowid`))
+      .limit(Math.max(filters?.limit || 50, 1))
+      .offset(Math.max(filters?.offset || 0, 0))
+      .all();
 
-    // Apply filters (simplified version)
-    const results = await query.orderBy(desc(auditLogs.createdAt)).all();
-
-    let filtered = results as unknown as AuditLog[];
-
-    if (filters?.projectId) {
-      filtered = filtered.filter(log => log.projectId === filters.projectId);
-    }
-
-    if (filters?.eventType) {
-      filtered = filtered.filter(log => log.eventType === filters.eventType);
-    }
-
-    if (filters?.adminUserId) {
-      filtered = filtered.filter(log => log.adminUserId === filters.adminUserId);
-    }
-
-    if (filters?.userId) {
-      filtered = filtered.filter(log => log.userId === filters.userId);
-    }
-
-    if (filters?.startDate) {
-      filtered = filtered.filter(log => log.createdAt >= filters.startDate!);
-    }
-
-    if (filters?.endDate) {
-      filtered = filtered.filter(log => log.createdAt <= filters.endDate!);
-    }
-
-    // Apply pagination
-    const offset = filters?.offset || 0;
-    const limit = filters?.limit || 50;
-
-    return filtered.slice(offset, offset + limit);
+    return rows as unknown as AuditLog[];
   }
 
   /**

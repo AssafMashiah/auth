@@ -65,7 +65,9 @@ const list: Command = {
 
 const get: Command = {
   name: 'users get',
+  aliases: ['users show'],
   args: ['USER'],
+  questions: { USER: 'User, by id or email address' },
   summary: 'Show a user, by id or email address',
   flags: PROJECT,
   async run(context, who) {
@@ -97,6 +99,7 @@ const create: Command = {
 const update: Command = {
   name: 'users update',
   args: ['USER'],
+  questions: { USER: 'User, by id or email address' },
   summary: 'Change a user. What you leave out stays as it is',
   flags: {
     ...PROJECT,
@@ -128,6 +131,7 @@ const setStatus = (status: 'active' | 'suspended') => async (context: Context, w
 const suspend: Command = {
   name: 'users suspend',
   args: ['USER'],
+  questions: { USER: 'User, by id or email address' },
   summary: 'Stop a user from signing in',
   flags: { ...PROJECT, reason: { value: 'TEXT', help: 'Why, for the audit log' } },
   run: setStatus('suspended'),
@@ -136,6 +140,7 @@ const suspend: Command = {
 const restore: Command = {
   name: 'users restore',
   args: ['USER'],
+  questions: { USER: 'User, by id or email address' },
   summary: 'Let a suspended user sign in again',
   flags: PROJECT,
   run: setStatus('active'),
@@ -144,6 +149,7 @@ const restore: Command = {
 const remove: Command = {
   name: 'users delete',
   args: ['USER'],
+  questions: { USER: 'User, by id or email address' },
   summary: 'Delete a user',
   flags: PROJECT,
   async run(context, who) {
@@ -162,6 +168,7 @@ const sendEmail = (action: string, done: string) => async (context: Context, who
 const resetPassword: Command = {
   name: 'users reset-password',
   args: ['USER'],
+  questions: { USER: 'User, by id or email address' },
   summary: 'Send a user the email that sets a new password',
   flags: PROJECT,
   run: sendEmail('reset-password', 'Sent the password email'),
@@ -170,6 +177,7 @@ const resetPassword: Command = {
 const resendVerification: Command = {
   name: 'users resend-verification',
   args: ['USER'],
+  questions: { USER: 'User, by id or email address' },
   summary: 'Send a user the confirmation email again',
   flags: PROJECT,
   run: sendEmail('resend-verification', 'Sent the confirmation email'),

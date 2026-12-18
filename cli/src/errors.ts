@@ -11,6 +11,9 @@ export class CliError extends Error {
   }
 }
 
+/** Nothing goes on until a person signs in. Exit code 3. */
+export class SignInError extends CliError {}
+
 /** Nobody is signed in, or the token is no longer good. */
 export const notSignedIn = (why: string, env?: string) =>
-  new CliError(`${why} Run: authctl login${env ? ` --env ${env}` : ''}`, 401);
+  new SignInError(`${why} Run: authctl login${env ? ` --env ${env}` : ''}`, 401);

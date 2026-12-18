@@ -200,14 +200,16 @@ export const apiEndpoints: APIEndpoint[] = [
         description: 'string (optional)',
         environment: 'string (optional) - development | staging | production',
         siteUrl: 'string (optional) - used in the links of emails',
-        redirectUrls: 'string[] (optional) - where a link in an email may lead',
+        redirectUrls: 'string[] (optional) - where a provider sign-in may return to',
+        webOrigins: 'string[] (optional) - web addresses whose pages may call /api/auth of this project, without a path',
       },
       example: {
         name: 'my-app',
         description: 'My Application',
         environment: 'production',
         siteUrl: 'https://myapp.com',
-        redirectUrls: ['https://myapp.com/verify-email'],
+        redirectUrls: ['https://myapp.com/auth/callback'],
+        webOrigins: ['https://myapp.com'],
       },
     },
     responses: [

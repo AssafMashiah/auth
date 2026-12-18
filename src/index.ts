@@ -74,6 +74,7 @@ import {
   deleteAccountSchema,
   serviceUserStatusSchema
 } from './utils/validation';
+import { sendTestEmail } from './services/test-email-service';
 import { getIpAddress, getUserAgent } from './utils/helpers';
 import { initializeDatabase } from './utils/setup';
 import {
@@ -526,11 +527,15 @@ app.get('/api/admin/audit-logs', adminAuthMiddleware, requireRole('super_admin',
   const projectId = c.get('apiToken')?.projectId ?? c.req.query('projectId');
   const eventType = c.req.query('eventType');
   const limit = parseInt(c.req.query('limit') || '50');
+  const since = c.req.query('since');
+  if (since && Number.isNaN(Date.parse(since))) throw new BadRequestError('since is a time, such as 2026-01-31T12:00:00Z');
 
   const logs = await auditService.getAuditLogs(c.env, {
     projectId,
     eventType,
     limit,
+    // The log keeps its times as "2026-01-31 12:00:00", in UTC.
+    startDate: since && new Date(since).toISOString().slice(0, 19).replace('T', ' '),
   });
 
   return c.json({
@@ -1103,6 +1108,12 @@ app.put('/api/admin/projects/:projectId/email-templates/:type', adminAuthMiddlew
 
   const template = await templateService.createOrUpdateTemplate(projectId, type, body);
   return c.json({ success: true, data: template, message: 'Template updated' });
+});
+
+// Send a template to the admin who asks, with made-up values
+app.post('/api/admin/projects/:projectId/email-templates/:type/test', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
+  const data = await sendTestEmail(c.env, c.get('admin'), c.req.param('projectId'), c.req.param('type'));
+  return c.json({ success: true, data, message: `Test email sent to ${data.to}` });
 });
 
 app.delete('/api/admin/projects/:projectId/email-templates/:id', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
