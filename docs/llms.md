@@ -12,8 +12,8 @@ Every `/api/admin/*` route takes one of two credentials:
   cookie in the `X-CSRF-Token` header.
 
 A token never does more than the current role of its owner. A token with a `projectId` works on that project only, and
-cannot delete it. These actions need a browser session: creating tokens, revoking other tokens, changing admins, and
-`POST /api/admin/projects/:id/jwt-secret/reveal` (`super_admin` and `admin`).
+cannot delete it. These actions need a browser session: creating tokens, approving the CLI, revoking other tokens,
+changing admins, and `POST /api/admin/projects/:id/jwt-secret/reveal` (`super_admin` and `admin`).
 
 Answers never carry secrets. Projects come without `jwtSecret`, OAuth providers answer `hasClientSecret`, and the
 secret settings of an email provider read `********`. Sending `********` back in an update keeps the stored value.
@@ -25,7 +25,9 @@ secret settings of an email provider read `********`. Sending `********` back in
 | `GET /api/admin/tokens` | Your tokens, or all of them for a super admin |
 | `POST /api/admin/tokens` | Create a token |
 | `DELETE /api/admin/tokens/current` | End the token used for the call |
-| `DELETE /api/admin/tokens/:id` | End another token |
+| `DELETE /api/admin/tokens/:id` | Browser session only. End another token |
+| `POST /api/admin/cli/approve` | Browser session only. Approve a CLI sign-in and get a one-time code |
+| `POST /api/admin/cli/token` | No credential. Trade `code` and `verifier` for a token, within five minutes |
 
 ## MCP
 

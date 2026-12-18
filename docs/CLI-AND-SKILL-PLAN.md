@@ -147,7 +147,10 @@ their project offers today.
 
 ## Phase 3: CLI
 
-Status: todo
+Status: doing. The first version is built: sign-in and the named commands. It is
+on the dev Worker since 2026-12-18, where `authctl login` with Google and the
+approval page worked the same day. In production since 2026-12-18. Usage is in
+[cli/README.md](../cli/README.md), and "Order of work" below says what is left.
 
 `authctl` should feel like the Auth0 CLI and the PostHog wizard: one command
 gets a person from nothing to working sign-in, every command asks for what is
@@ -323,15 +326,33 @@ this kind of sign-in can be abused by sending somebody else a code.
 
 | Step | Contents | Status |
 | --- | --- | --- |
-| 3.1 | Sign-in from a terminal: table, routes, page, `login`, `logout`, `whoami` | todo |
-| 3.2 | `authctl api`, output, prompts, agent mode, exit codes | todo |
-| 3.3 | Named commands for projects, users, providers, templates, email, logs | todo |
+| 3.1 | Sign-in from a terminal: table, routes, page, `login`, `logout`, `whoami` | done, in production since 2026-12-18 |
+| 3.2 | `authctl api`, output, prompts, agent mode, exit codes | doing: `--json`, `--dry-run`, hidden prompts and exit codes 0 to 2 are built |
+| 3.3 | Named commands for projects, users, providers, templates, email, logs | doing: all built, with the differences below |
 | 3.4 | Phase 4 for web origins | todo |
-| 3.5 | `setup`, `describe`, `doctor`, `mcp add`, `skill add` | todo |
+| 3.5 | `setup`, `describe`, `doctor`, `mcp add`, `skill add` | doing: `projects describe` is built |
 | 3.6 | `test login`, `test email`, `logs tail`, `completion`, `upgrade` | todo |
 
 After 3.2 an agent can already do everything from the command line. After 3.5 a
 new app gets sign-in with one command.
+
+### Where the first version differs
+
+The first version was written before this design was merged. Each line is either
+changed to match the design or kept on purpose, see question 10.
+
+| Design | Built |
+| --- | --- |
+| A short code that you compare, approved at `/admin/connect` | The browser hands a one-time code to the running command, approved at `/admin/cli`. The code works only with a secret that stays in the command, lasts five minutes and is stored as a hash in `admin_cli_codes` |
+| The token in the macOS keychain | A file that only you can read, on every system |
+| A missing flag is asked for, with pickers | Only secrets and confirmations are asked for. Any other missing flag is an error that names it |
+| `show`, `use` and `logs list` | `get`, `envs use` and `audit` |
+| `auth.json` in the app names the project | `--project` on each command |
+| Creating a token stays in the browser | `tokens create` opens the same approval page, so an admin still approves each token |
+| `@clack/prompts` for questions | No dependencies, and it runs from source on Node 24 with no build |
+
+A new default email provider also takes over from the one before. Earlier, both
+stayed marked as the default and the old one kept sending.
 
 ### How it is built
 
@@ -405,8 +426,7 @@ Each phase follows the test-first workflow in `CLAUDE.md`.
 - Phase 5: a trial on an empty project, asking Claude to add Google sign-in with
   only the skill installed.
 
-`vitest.config.ts` only picks up `test/**` and `tsconfig.json` only checks
-`src/**`, so both need to cover `cli/`.
+The CLI tests are in `test/cli/`. `npm run type-check` covers `src/` and `cli/`.
 
 ## Follow-up questions
 
@@ -430,8 +450,15 @@ Each phase follows the test-first workflow in `CLAUDE.md`.
    prompt?
 9. How long should a sign-in from the terminal last? This plan uses 90 days,
    the same as any other token.
+10. Should the sign-in change to the short code you compare, or stay as built?
+    The built one is harder to abuse: the code goes back to the computer of the
+    admin who approved, or that admin has to copy it by hand. The short code is
+    easier on a machine without a browser.
 
 Answered on 2026-12-17: the MCP server and the CLI both stay, and the CLI
 follows the experience of Auth0 and PostHog.
+
+Answered on 2026-12-18: only a signed-in browser ends other tokens. `logout`
+still ends its own.
 
 <!-- markdownlint-configure-file {"MD013": {"tables": false}} -->

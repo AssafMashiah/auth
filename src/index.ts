@@ -14,6 +14,7 @@ import { authService } from './services/auth-service';
 import { adminAuthService } from './services/admin-auth-service';
 import { adminBootstrapService } from './services/admin-bootstrap-service';
 import { adminApiTokenService } from './services/admin-api-token-service';
+import { adminCliLoginService } from './services/admin-cli-login-service';
 import {
   adminGoogleService,
   GOOGLE_LOGIN_COOKIE,
@@ -63,6 +64,8 @@ import {
   getImportPreviewSchema,
   forgotPasswordSchema,
   completeAdminBootstrapSchema,
+  approveCliSchema,
+  redeemCliCodeSchema,
   resetPasswordSchema,
   setPasswordSchema,
   changeEmailSchema,
@@ -370,6 +373,21 @@ app.post('/api/admin/tokens', adminAuthMiddleware, requireBrowserSession, async 
   const token = await adminApiTokenService.create(c.env, c.get('admin'), data);
   c.header('Cache-Control', 'no-store');
   return c.json({ success: true, data: token, message: 'Save this token now. It will not be shown again.' }, 201);
+});
+
+// An admin approves the CLI in the browser. The answer is a code and not the token, because it travels through
+// the address bar.
+app.post('/api/admin/cli/approve', adminAuthMiddleware, requireBrowserSession, async (c) => {
+  const data = validate(approveCliSchema, await parseJsonBody(c));
+  c.header('Cache-Control', 'no-store');
+  return c.json({ success: true, data: await adminCliLoginService.approve(c.env, c.get('admin'), data) }, 201);
+});
+
+// The CLI trades the code for its token. The code and the secret of the CLI are the credential.
+app.post('/api/admin/cli/token', async (c) => {
+  const { code, verifier } = validate(redeemCliCodeSchema, await parseJsonBody(c));
+  c.header('Cache-Control', 'no-store');
+  return c.json({ success: true, data: await adminCliLoginService.redeem(c.env, code, verifier) }, 201);
 });
 
 // End the token this call was made with

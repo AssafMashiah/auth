@@ -74,6 +74,11 @@ class ApiClient {
     return this.request<{ admin: any }>('/admin/whoami');
   }
 
+  /** Let the CLI in. The answer is a one-time code that the CLI trades for its token. */
+  async approveCli(request: { name: string; scope: 'read' | 'write'; projectId?: string; expiresInDays: number; challenge: string }) {
+    return this.request<{ code: string }>('/admin/cli/approve', { method: 'POST', body: JSON.stringify(request) });
+  }
+
   async login(email: string, password: string) {
     return this.request<{ admin: any; csrfToken?: string }>(
       '/admin/login',

@@ -611,6 +611,8 @@ export const ROUTES_WITHOUT_TOOL: RouteWithoutTool[] = [
   { method: 'POST', path: '/api/admin/tokens', reason: BROWSER_ONLY },
   { method: 'DELETE', path: '/api/admin/tokens/:id', reason: BROWSER_ONLY },
   { method: 'DELETE', path: '/api/admin/tokens/current', reason: 'An agent would cut its own connection. Revoke tokens in the admin manager.' },
+  { method: 'POST', path: '/api/admin/cli/approve', reason: BROWSER_ONLY },
+  { method: 'POST', path: '/api/admin/cli/token', reason: 'Signs the CLI in. The MCP has its own credential.' },
   { method: 'POST', path: '/api/admin/projects/:id/jwt-secret/reveal', reason: BROWSER_ONLY },
   { method: 'POST', path: '/api/admin/users', reason: BROWSER_ONLY },
   { method: 'PUT', path: '/api/admin/users/:id', reason: BROWSER_ONLY },

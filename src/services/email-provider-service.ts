@@ -28,8 +28,6 @@ export class EmailProviderService {
   async createProvider(data: Omit<EmailProvider, 'id' | 'createdAt' | 'updatedAt'>): Promise<EmailProvider> {
     const id = crypto.randomUUID();
     
-    // If setting as default/fallback, trigger will handle unsetting others, but let's be safe
-    
     await this.db
       .prepare(
         `INSERT INTO email_providers (id, name, provider, type, is_default, is_fallback, config, from_email, from_name, enabled)
@@ -40,8 +38,8 @@ export class EmailProviderService {
         data.name,
         data.provider,
         data.type,
-        data.isDefault ? 1 : 0,
-        data.isFallback ? 1 : 0,
+        0,
+        0,
         JSON.stringify(data.config),
         data.fromEmail,
         data.fromName || null,
@@ -49,6 +47,9 @@ export class EmailProviderService {
       )
       .run();
 
+    // The trigger that takes the role from the provider before only runs on an update.
+    const { isDefault, isFallback } = data;
+    if (isDefault || isFallback) return this.updateProvider(id, { isDefault, isFallback });
     return this.getProvider(id) as Promise<EmailProvider>;
   }
 

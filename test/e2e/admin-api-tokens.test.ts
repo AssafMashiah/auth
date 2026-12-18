@@ -201,6 +201,13 @@ describe('admin API tokens', () => {
       expect((await api.asToken(value, 'GET', '/whoami')).status).toBe(401);
     });
 
+    it('needs a signed-in admin to end another token: a leaked one cannot cut off the rest', async () => {
+      const leaked = await token('root');
+      const other = await token('root', { name: 'other' });
+      expect((await api.asToken(leaked, 'DELETE', `/tokens/${tokenRow().id}`)).status).toBe(403);
+      expect((await api.asToken(other, 'GET', '/whoami')).status).toBe(200);
+    });
+
     it('leaves the tokens of others alone, except for a super admin', async () => {
       await token('root');
       const id = tokenRow().id;
