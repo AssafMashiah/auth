@@ -6,6 +6,7 @@ import { errorHandler } from './middleware/error-handler';
 import { authMiddleware } from './middleware/auth';
 import { adminAuthMiddleware, requireBrowserSession, requireRole } from './middleware/admin-auth';
 import { serviceAuthMiddleware } from './middleware/service-auth';
+import { serveMcp } from './mcp/server';
 
 // Services
 import { projectService } from './services/project-service';
@@ -142,6 +143,12 @@ app.get('/', (c) => {
 app.get('/health', (c) => {
   return c.json({ status: 'ok', service: 'auth', timestamp: new Date().toISOString() });
 });
+
+// ============================================================
+// MCP - the routes of this service as tools for agents. Setup: docs/MCP.md
+// ============================================================
+
+app.all('/mcp', (c) => serveMcp(c.req.raw, c.env, (request) => app.fetch(request, c.env)));
 
 // ============================================================
 // ADMIN UI - Serve static assets from /admin

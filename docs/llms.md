@@ -27,6 +27,10 @@ secret settings of an email provider read `********`. Sending `********` back in
 | `DELETE /api/admin/tokens/current` | End the token used for the call |
 | `DELETE /api/admin/tokens/:id` | End another token |
 
+## MCP
+
+Agents can use the service through MCP at `/mcp`, with the same API token. See [MCP.md](MCP.md).
+
 ## Endpoints
 
 ----------------------------------------

@@ -1,4 +1,4 @@
-import { ChevronDown, Code2, Folder, LogOut, Plus, ScrollText, Settings, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { ChevronDown, Code2, Folder, KeyRound, LogOut, Plus, ScrollText, Settings, ShieldCheck, type LucideIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { may, type StoredAdmin } from '../lib/session';
@@ -15,6 +15,7 @@ interface Place { to: string; label: string; short: string; icon: LucideIcon; ne
 export const PLACES: Place[] = [
   { to: '/dashboard/admin-users', label: 'Admins', short: 'Admins', icon: ShieldCheck, needs: 'super_admin' },
   { to: '/dashboard/audit-logs', label: 'Audit log', short: 'Log', icon: ScrollText, needs: 'admin' },
+  { to: '/dashboard/api-tokens', label: 'API tokens', short: 'Tokens', icon: KeyRound },
   { to: '/dashboard/api-docs', label: 'API docs', short: 'API', icon: Code2 },
 ];
 

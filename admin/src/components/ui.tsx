@@ -204,21 +204,36 @@ export function Loading({ rows = 4 }: { rows?: number }) {
 }
 
 /** A modal. Escape and the X close it. A click beside it does not, so a half-filled form is safe. */
-export function Dialog({ title, description, wide = false, onClose, children }: {
+export function Dialog({ title, description, wide = false, keepOpen = false, onClose, children }: {
   title: string;
   description?: ReactNode;
   wide?: boolean;
+  /** Only a button inside closes it: for something that is shown once. */
+  keepOpen?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const id = useId();
 
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    // The browser focuses the first control, which is the X. Enter would then close the dialog.
+    content.current!.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
     return () => dialog.close();
   }, []);
+
+  // On the document, because after a click on plain text the focus is outside the dialog.
+  useEffect(() => {
+    if (!keepOpen) return;
+    const ignoreEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') event.preventDefault();
+    };
+    document.addEventListener('keydown', ignoreEscape);
+    return () => document.removeEventListener('keydown', ignoreEscape);
+  }, [keepOpen]);
 
   return (
     <dialog
@@ -227,7 +242,11 @@ export function Dialog({ title, description, wide = false, onClose, children }: 
       className={cn('dialog', wide ? 'max-w-3xl' : 'max-w-lg')}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (!keepOpen) onClose();
+      }}
+      // A browser may close it all the same, such as with the back gesture on a phone. Then it comes back.
+      onClose={() => {
+        if (keepOpen && ref.current && !ref.current.open) ref.current.showModal();
       }}
     >
       <div className="flex items-start justify-between gap-4 px-5 pt-5">
@@ -235,11 +254,13 @@ export function Dialog({ title, description, wide = false, onClose, children }: 
           <h2 id={id} className="text-base font-semibold">{title}</h2>
           {description && <p className="mt-1 text-sm text-muted">{description}</p>}
         </div>
-        <button type="button" aria-label="Close" onClick={onClose} className="btn btn-ghost btn-sm w-8 px-0">
-          <X className="h-4 w-4" aria-hidden />
-        </button>
+        {!keepOpen && (
+          <button type="button" aria-label="Close" onClick={onClose} className="btn btn-ghost btn-sm w-8 px-0">
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        )}
       </div>
-      <div className="px-5 pb-5 pt-4">{children}</div>
+      <div ref={content} className="px-5 pb-5 pt-4">{children}</div>
     </dialog>
   );
 }

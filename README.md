@@ -59,7 +59,10 @@ Give your coding agent [docs/llms.md](docs/llms.md). It lists every endpoint wit
 reference is in the admin under **API docs**, with a Postman collection to download.
 
 Scripts and agents call the admin API with an API token in place of a browser session. A token has a scope, read or write.
-See the top of [docs/llms.md](docs/llms.md).
+Create one in the admin under **API tokens**. See the top of [docs/llms.md](docs/llms.md).
+
+The service is an MCP server too, at `/mcp`. An agent that works on your app can set up the project and look up the routes
+by itself. See [docs/MCP.md](docs/MCP.md).
 
 ## Deploy your own
 
