@@ -10,7 +10,7 @@ import { AuthenticationError, AuthorizationError, NotFoundError } from '../utils
 import { addSeconds, getTimestamp, getIpAddress, getUserAgent } from '../utils/helpers';
 import { drizzle } from 'drizzle-orm/d1';
 import { refreshTokens } from '../db/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, gte, or } from 'drizzle-orm';
 
 /**
  * Auth Service - Main authentication logic
@@ -50,6 +50,11 @@ export function isInsideRotationGrace(
   if (Number.isNaN(replacedAt)) return false;
   const age = now.getTime() - replacedAt;
   return age >= 0 && age <= REFRESH_ROTATION_GRACE_SECONDS * 1000;
+}
+
+/** The earliest time of replacement that is still inside the grace window. */
+function rotationGraceStart(): string {
+  return getTimestamp(addSeconds(new Date(), -REFRESH_ROTATION_GRACE_SECONDS));
 }
 
 export class AuthService {
@@ -379,6 +384,7 @@ export class AuthService {
 
     if (tokenRecord) {
       await this.revokeRefreshToken(env, tokenRecord.id, 'user_logout');
+      await this.closeRotationGrace(env, tokenRecord.projectId, tokenRecord.userId, 'user_logout');
     }
   }
 
@@ -464,7 +470,32 @@ export class AuthService {
   }
 
   /**
-   * Revoke all refresh tokens for a user
+   * End the grace window for a member, so that no token that was just replaced brings an ended session back.
+   *
+   * A token does not name the one it replaced, so the window ends on every device of the member. A device
+   * that lost its answer in these same two minutes has to sign in again.
+   */
+  private async closeRotationGrace(
+    env: Env,
+    projectId: string,
+    userId: string,
+    reason: string
+  ): Promise<void> {
+    await drizzle(env.DB)
+      .update(refreshTokens)
+      .set({ revokedReason: reason })
+      .where(
+        and(
+          eq(refreshTokens.projectId, projectId),
+          eq(refreshTokens.userId, userId),
+          eq(refreshTokens.revokedReason, 'rotated'),
+          gte(refreshTokens.revokedAt, rotationGraceStart())
+        )
+      );
+  }
+
+  /**
+   * Revoke all refresh tokens for a user, and those that were just replaced and still work
    * @param env - Environment bindings
    * @param projectId - Project ID
    * @param userId - User ID
@@ -478,7 +509,9 @@ export class AuthService {
       // Commit refresh revocation and the access cutoff together, even with zero live refresh sessions.
       await env.DB.batch([
         env.DB.prepare(`UPDATE refresh_tokens SET revoked = 1, revoked_at = ?, revoked_reason = 'all_tokens_revoked'
-          WHERE project_id = ? AND user_id = ? AND revoked = 0`).bind(getTimestamp(), projectId, userId),
+          WHERE project_id = ? AND user_id = ?
+          AND (revoked = 0 OR (revoked_reason = 'rotated' AND revoked_at >= ?))`)
+          .bind(getTimestamp(), projectId, userId, rotationGraceStart()),
         env.DB.prepare(`INSERT INTO access_revocations (project_id, user_id, revoked_through)
           VALUES (?, ?, unixepoch()) ON CONFLICT(project_id, user_id) DO UPDATE SET
           revoked_through = max(revoked_through, excluded.revoked_through)`).bind(projectId, userId),
@@ -498,7 +531,10 @@ export class AuthService {
         and(
           eq(refreshTokens.projectId, projectId),
           eq(refreshTokens.userId, userId),
-          eq(refreshTokens.revoked, false)
+          or(
+            eq(refreshTokens.revoked, false),
+            and(eq(refreshTokens.revokedReason, 'rotated'), gte(refreshTokens.revokedAt, rotationGraceStart()))
+          )
         )
       );
   }
@@ -559,6 +595,7 @@ export class AuthService {
     if (!session) return false;
 
     await this.revokeRefreshToken(env, session.id, 'ended_by_member');
+    await this.closeRotationGrace(env, projectId, userId, 'ended_by_member');
     return true;
   }
 
@@ -608,6 +645,7 @@ export class AuthService {
       await this.revokeRefreshToken(env, session.id, 'ended_by_member');
       ended += 1;
     }
+    await this.closeRotationGrace(env, projectId, userId, 'ended_by_member');
 
     return { ended, signedInBefore, signedInAfter };
   }

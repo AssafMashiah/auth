@@ -1,11 +1,9 @@
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { authService, REFRESH_ROTATION_GRACE_SECONDS } from '../../src/services/auth-service';
-import { projectService } from '../../src/services/project-service';
 import { hashToken } from '../../src/utils/crypto';
-import type { Env, Project } from '../../src/types';
+import type { Env } from '../../src/types';
+import { d1, insertProject, migratedDatabase } from '../helpers/sqlite-d1';
 
 /**
  * A refresh that is answered and then lost on the way must not lose the sign-in.
@@ -17,63 +15,6 @@ import type { Env, Project } from '../../src/types';
  * Inside a short grace window the token that was just replaced still works, so the sign-in survives.
  * A sign-out and an ended session are never undone this way.
  */
-function d1(sqlite: DatabaseSync) {
-  return {
-    prepare(sql: string) {
-      const statement = sqlite.prepare(sql);
-      let params: SQLInputValue[] = [];
-      return {
-        bind(...values: SQLInputValue[]) { params = values; return this; },
-        async run() { return { success: true, meta: statement.run(...params) }; },
-        async all() { return { results: statement.all(...params) }; },
-        async first() { return statement.get(...params) ?? null; },
-        async raw() {
-          statement.setReturnArrays(true);
-          return statement.all(...params);
-        },
-      };
-    },
-  };
-}
-
-const USER_TABLE = 'calisthenics_care_users';
-
-const USER_TABLE_DDL = `
-  CREATE TABLE ${USER_TABLE} (
-    id TEXT PRIMARY KEY,
-    email TEXT UNIQUE NOT NULL,
-    email_verified INTEGER DEFAULT 0,
-    phone TEXT,
-    phone_verified INTEGER DEFAULT 0,
-    password_hash TEXT,
-    display_name TEXT,
-    avatar_url TEXT,
-    metadata TEXT,
-    status TEXT DEFAULT 'active' CHECK (status IN ('active','suspended','deleted')),
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    last_login_at TEXT
-  );
-`;
-
-const project: Project = {
-  id: 'calisthenics_care',
-  name: 'Calisthenics Care',
-  description: null,
-  environment: 'production',
-  jwtSecret: 'fixture-jwt',
-  jwtAlgorithm: 'HS256',
-  jwtExpirySeconds: 3600,
-  refreshTokenExpirySeconds: 604800,
-  enabled: true,
-  userTableName: USER_TABLE,
-  siteUrl: 'https://health.sharpthought.app',
-  redirectUrls: null,
-  createdAt: '2026-01-01 00:00:00',
-  updatedAt: '2026-01-01 00:00:00',
-  createdBy: null,
-};
-
 const TOKEN = 'the-token-the-phone-holds';
 const TOKEN_HASH = await hashToken(TOKEN);
 
@@ -108,24 +49,16 @@ describe('A refresh token that was just replaced', () => {
   ).get(id) as { revoked: number; revoked_at: string | null; revoked_reason: string | null };
 
   beforeEach(() => {
-    sqlite = new DatabaseSync(':memory:');
-    for (const file of readdirSync('migrations').filter(name => name.endsWith('.sql')).sort()) {
-      sqlite.exec(readFileSync(join('migrations', file), 'utf8'));
-    }
-    sqlite.exec(USER_TABLE_DDL);
-    sqlite.exec(
-      `INSERT INTO projects (id, name, jwt_secret, user_table_name, site_url)
-       VALUES ('calisthenics_care', 'Calisthenics Care', 'fixture-jwt', '${USER_TABLE}', 'https://health.sharpthought.app')`
-    );
+    sqlite = migratedDatabase();
+    insertProject(sqlite, 'calisthenics_care', 'Calisthenics Care');
     sqlite.prepare(
-      `INSERT INTO ${USER_TABLE} (id, email, email_verified, display_name, status)
+      `INSERT INTO calisthenics_care_users (id, email, email_verified, display_name, status)
        VALUES ('user-1', 'member@example.com', 1, 'Member', 'active')`
     ).run();
     env = { DB: d1(sqlite) } as unknown as Env;
-    vi.spyOn(projectService, 'getProject').mockResolvedValue(project);
   });
 
-  afterEach(() => { vi.restoreAllMocks(); sqlite.close(); });
+  afterEach(() => sqlite.close());
 
   it('still works when it was replaced a moment ago, so a lost answer does not lose the sign-in', async () => {
     insertToken({
@@ -228,5 +161,65 @@ describe('A refresh token that was just replaced', () => {
   it('does not answer a token that was never issued', async () => {
     await expect(authService.refreshToken(env, 'calisthenics_care', 'a-token-nobody-has'))
       .rejects.toThrow('Invalid refresh token');
+  });
+
+  describe('and the session then ended', () => {
+    const PROJECTS = ['calisthenics_care', 'other_app'];
+
+    /** A member signed in on a phone that renewed its session a moment ago, and the two tokens it was given. */
+    const renewed = async (projectId: string, userId = 'member') => {
+      sqlite.prepare(`INSERT OR IGNORE INTO ${projectId}_users (id, email, status) VALUES (?, ?, 'active')`)
+        .run(userId, `${userId}@ended.example.com`);
+      const replaced = await authService.issueRefreshToken(env, projectId, userId, 'Phone');
+      const { refreshToken: current } = await authService.refreshToken(env, projectId, replaced);
+      return { replaced, current };
+    };
+
+    const refused = (projectId: string, token: string) =>
+      expect(authService.refreshToken(env, projectId, token)).rejects.toThrow('Invalid refresh token');
+
+    const sessionId = async (token: string) =>
+      (sqlite.prepare('SELECT id FROM refresh_tokens WHERE token_hash = ?').get(await hashToken(token)) as { id: string }).id;
+
+    beforeEach(() => insertProject(sqlite, 'other_app', 'Other App'));
+
+    it.each(PROJECTS)('does not undo a sign-out in %s', async projectId => {
+      const { replaced, current } = await renewed(projectId);
+      await authService.logout(env, current);
+      await refused(projectId, current);
+      await refused(projectId, replaced);
+    });
+
+    it.each(PROJECTS)('does not bring back a session the member ended in %s', async projectId => {
+      const { replaced, current } = await renewed(projectId);
+      expect(await authService.revokeSession(env, projectId, 'member', await sessionId(current))).toBe(true);
+      await refused(projectId, replaced);
+    });
+
+    it.each(PROJECTS)('does not bring back another session the member ended in %s', async projectId => {
+      const { replaced } = await renewed(projectId);
+      const here = await authService.issueRefreshToken(env, projectId, 'member', 'Laptop');
+      expect(await authService.endOtherSessions(env, projectId, 'member', here))
+        .toEqual({ ended: 1, signedInBefore: 2, signedInAfter: 1 });
+      await refused(projectId, replaced);
+      expect((await authService.refreshToken(env, projectId, here)).refreshToken).toBeTruthy();
+    });
+
+    it.each(PROJECTS)('does not survive the end of every session in %s', async projectId => {
+      const { replaced, current } = await renewed(projectId);
+      await authService.revokeAllUserTokens(env, projectId, 'member');
+      await refused(projectId, current);
+      await refused(projectId, replaced);
+    });
+
+    it('leaves other members and other projects as they were', async () => {
+      const ended = await renewed('other_app');
+      const neighbour = await renewed('other_app', 'neighbour');
+      const elsewhere = await renewed('calisthenics_care');
+      await authService.logout(env, ended.current);
+      await authService.revokeAllUserTokens(env, 'other_app', 'member');
+      expect((await authService.refreshToken(env, 'other_app', neighbour.replaced)).refreshToken).toBeTruthy();
+      expect((await authService.refreshToken(env, 'calisthenics_care', elsewhere.replaced)).refreshToken).toBeTruthy();
+    });
   });
 });
