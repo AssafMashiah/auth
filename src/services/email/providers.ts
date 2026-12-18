@@ -1,5 +1,5 @@
 import { EmailProviderType } from '../../types';
-import nodemailer from "nodemailer";
+import nodemailer, { type Transporter } from "nodemailer";
 
 export interface EmailMessage {
   to: string;
@@ -210,7 +210,7 @@ export class CloudflareEmailProvider implements IEmailProvider {
 }
 
 export class SmtpProvider implements IEmailProvider {
-  private transporter: nodemailer.Transporter;
+  private transporter: Transporter;
 
   constructor(
     private config: {
@@ -236,8 +236,10 @@ export class SmtpProvider implements IEmailProvider {
 
   async send(message: EmailMessage): Promise<void> {
     await this.transporter.sendMail({
+      // Given as a name and an address, not as one string: a name that holds quotes or an address of
+      // its own must not change who the mail is from.
       from: message.fromName
-        ? `"${message.fromName}" <${message.from}>`
+        ? { name: message.fromName, address: message.from }
         : message.from,
       to: message.to,
       subject: message.subject,
