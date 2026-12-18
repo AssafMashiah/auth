@@ -149,7 +149,7 @@ their project offers today.
 
 Status: doing. The first version is built: sign-in and the named commands. It is
 on the dev Worker since 2026-12-18, where `authctl login` with Google and the
-approval page worked the same day. Production does not have it yet. Usage is in
+approval page worked the same day. In production since 2026-12-18. Usage is in
 [cli/README.md](../cli/README.md), and "Order of work" below says what is left.
 
 `authctl` should feel like the Auth0 CLI and the PostHog wizard: one command
@@ -326,7 +326,7 @@ this kind of sign-in can be abused by sending somebody else a code.
 
 | Step | Contents | Status |
 | --- | --- | --- |
-| 3.1 | Sign-in from a terminal: table, routes, page, `login`, `logout`, `whoami` | done on dev, not in production yet |
+| 3.1 | Sign-in from a terminal: table, routes, page, `login`, `logout`, `whoami` | done, in production since 2026-12-18 |
 | 3.2 | `authctl api`, output, prompts, agent mode, exit codes | doing: `--json`, `--dry-run`, hidden prompts and exit codes 0 to 2 are built |
 | 3.3 | Named commands for projects, users, providers, templates, email, logs | doing: all built, with the differences below |
 | 3.4 | Phase 4 for web origins | todo |
