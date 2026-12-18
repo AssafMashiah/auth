@@ -87,8 +87,11 @@ token.
 
 Checked on the dev Worker the same day with a read-only token made on the API
 tokens page: 16 reading tools and no writing ones, the projects, and the guide.
-After revoking, the same token got a 401. Writing tools and a coding agent have
-not been tried there yet.
+After revoking, the same token got a 401.
+
+On 2026-12-18 the branch, merged with the new admin design, ran on dev and
+passed the same check. Writing tools and a coding agent have not been tried
+there yet.
 
 Found on the way and fixed: `POST /api/admin/projects` accepted `siteUrl` and
 `redirectUrls` and did not store them.
