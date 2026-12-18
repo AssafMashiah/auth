@@ -352,6 +352,8 @@ DESCRIPTION: High-level system architecture overview.
  * Token model:
  *   accessToken  — short-lived JWT (default: 1h), signed with project JWT secret
  *   refreshToken — long-lived opaque token stored in D1, rotated on use
+ *                  A token that was just rotated works for 120 seconds more, so a lost answer
+ *                  does not sign the user out. Ending a session ends that window too.
  *
  * Eventual consistency gotcha:
  *   D1 writes are not immediately visible on subsequent reads in the same request.
