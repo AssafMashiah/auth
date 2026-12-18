@@ -288,4 +288,65 @@ describe('the MCP server', () => {
       expect(body.providers).toBeNull();
     });
   });
+
+  describe('a client of the 2026 protocol', () => {
+    const MODERN = '2026-07-28';
+    const envelope = {
+      'io.modelcontextprotocol/protocolVersion': MODERN,
+      'io.modelcontextprotocol/clientInfo': { name: 'modern-agent', version: '1' },
+      'io.modelcontextprotocol/clientCapabilities': {},
+    };
+
+    const modern = async (value: string | null, method: string, params: Record<string, unknown> = {}) => {
+      const headers: Record<string, string> = { 'MCP-Protocol-Version': MODERN, 'Mcp-Method': method };
+      if (value) headers.Authorization = `Bearer ${value}`;
+      if (method === 'tools/call') headers['Mcp-Name'] = params.name as string;
+      const response = await post(headers, { jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: envelope } });
+      const text = await response.text();
+      const line = text.startsWith('{') ? text : text.split('\n').find(each => each.startsWith('data: {'))?.slice(6);
+      return { status: response.status, body: line ? JSON.parse(line) : undefined };
+    };
+
+    const tools = async (value: string) =>
+      ((await modern(value, 'tools/list')).body.result.tools as { name: string }[]).map(tool => tool.name).sort();
+
+    it('finds the server without the older handshake', async () => {
+      const { status, body } = await modern(await token('root', { scope: 'read' }), 'server/discover');
+      expect(status).toBe(200);
+      expect(body.result.supportedVersions).toContain(MODERN);
+      expect(body.result.capabilities.tools).toBeDefined();
+    });
+
+    it('sees the same tools as a client of the older protocol', async () => {
+      for (const scope of ['read', 'write']) {
+        const value = await token('root', { scope });
+        expect(await tools(value), scope).toEqual((await names(await connect(value))).sort());
+      }
+    });
+
+    it('calls a tool with the token it sent', async () => {
+      const { status, body } = await modern(await token('root', { scope: 'read' }), 'tools/call', {
+        name: 'whoami', arguments: {},
+      });
+      expect(status).toBe(200);
+      expect(body.result.isError ?? false).toBe(false);
+      expect(body.result.content[0].text).toContain('"scope":"read"');
+    });
+
+    it('is refused a writing tool on a read token', async () => {
+      const { body } = await modern(await token('root', { scope: 'read' }), 'tools/call', {
+        name: 'create_project', arguments: { id: 'app_three', name: 'App Three' },
+      });
+      expect(JSON.stringify(body)).toMatch(/create_project not found/);
+      expect(sqlite.prepare("SELECT id FROM projects WHERE id = 'app_three'").get()).toBeUndefined();
+    });
+
+    it('is refused without a token and after the token is revoked', async () => {
+      expect((await modern(null, 'tools/list')).status).toBe(401);
+      const value = await token('root');
+      expect((await modern(value, 'tools/list')).status).toBe(200);
+      sqlite.prepare('UPDATE admin_api_tokens SET revoked_at = ?').run(new Date().toISOString());
+      expect((await modern(value, 'tools/list')).status).toBe(401);
+    });
+  });
 });
