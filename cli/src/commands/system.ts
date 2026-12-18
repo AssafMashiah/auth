@@ -1,5 +1,6 @@
-import { given, somethingToChange, type Command } from '../command.ts';
-import { fields, table } from '../format.ts';
+import { given, somethingToChange, type Command, type FlagSpec } from '../command.ts';
+import { CliError, UsageError } from '../errors.ts';
+import { fields, plain, table } from '../format.ts';
 
 const adminsList: Command = {
   name: 'admins list',
@@ -44,12 +45,17 @@ function detail(log: any): string | undefined {
   return data?.action === 'api_token_call' ? `${data.method} ${data.path} (${data.tokenName})` : data?.action;
 }
 
-const audit: Command = {
-  name: 'audit',
+const LOG_FILTERS: Record<string, FlagSpec> = {
+  project: { value: 'ID', help: 'Only this project' },
+  event: { value: 'TYPE', help: 'Only this kind, such as user_login or project_updated' },
+};
+
+const logsList: Command = {
+  name: 'logs list',
+  aliases: ['audit'],
   summary: 'Show the latest entries of the audit log',
   flags: {
-    project: { value: 'ID', help: 'Only this project' },
-    event: { value: 'TYPE', help: 'Only this kind, such as user_login or project_updated' },
+    ...LOG_FILTERS,
     limit: { value: 'N', help: 'How many. The default is 50' },
   },
   async run(context) {
@@ -61,4 +67,47 @@ const audit: Command = {
   },
 };
 
-export const system = [adminsList, settingsGet, settingsSet, audit];
+/** The log keeps whole seconds in UTC, written without saying so. */
+const asTime = (stored: string) => `${stored.replace(' ', 'T')}Z`;
+
+const PAGE = 200;
+
+const logsTail: Command = {
+  name: 'logs tail',
+  summary: 'Follow the audit log as things happen. Ctrl+C ends it',
+  details: 'It starts with the last ten entries. With --json each entry is one line.',
+  flags: { ...LOG_FILTERS, interval: { value: 'SECONDS', help: 'How often to look. The default is 5' } },
+  async run(context) {
+    const interval = context.number('interval') ?? 5;
+    if (interval < 1) throw new UsageError('--interval is 1 or more');
+    const filters = { projectId: context.text('project'), eventType: context.text('event') };
+
+    let since: string | undefined;
+    let seen = new Set<string>();
+    for (;;) {
+      try {
+        const { data } = await context.api.get<any[]>('/audit-logs', { ...filters, since, limit: since ? PAGE : 10 });
+        const fresh = data.filter((entry) => !seen.has(entry.id)).reverse();
+        if (since && fresh.length === PAGE) context.io.err('More happened than fits in one look. Some entries are left out.\n');
+        for (const log of fresh) {
+          context.io.out(`${context.json ? JSON.stringify(log) : [
+            log.createdAt, log.eventType, log.eventStatus, log.projectId, log.userId ?? log.adminUserId, detail(log),
+          ].map(plain).join('  ')}\n`);
+        }
+        // The next look starts at the second of the last entry, because more may still happen in it.
+        if (data.length) {
+          since = asTime(data[0].createdAt);
+          seen = new Set(data.filter((entry) => entry.createdAt === data[0].createdAt).map((entry) => entry.id));
+        }
+        since ??= new Date().toISOString();
+      } catch (error) {
+        // A moment without the network, or a deploy. Anything else ends it.
+        if (!(error instanceof CliError) || (error.status !== undefined && error.status < 500)) throw error;
+        context.io.err(`${error.message}. Trying again.\n`);
+      }
+      await context.io.sleep(interval * 1000);
+    }
+  },
+};
+
+export const system = [adminsList, settingsGet, settingsSet, logsList, logsTail];

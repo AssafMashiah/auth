@@ -24,6 +24,23 @@ export const TOKEN_FLAGS: Record<string, FlagSpec> = {
   'no-browser': { help: 'Show the address to open on another device, and ask for the code' },
 };
 
+/** What kind of token to ask for. The admin sees it and decides. */
+export interface TokenWish {
+  name?: string;
+  readOnly?: boolean;
+  project?: string;
+  days?: number;
+  noBrowser?: boolean;
+}
+
+const fromFlags = (context: Context): TokenWish => ({
+  name: context.text('name'),
+  readOnly: context.on('read-only'),
+  project: context.text('project'),
+  days: context.number('days'),
+  noBrowser: context.on('no-browser'),
+});
+
 const WAIT_MS = 5 * 60_000;
 const random = () => randomBytes(32).toString('base64url');
 
@@ -33,25 +50,25 @@ const random = () => randomBytes(32).toString('base64url');
  * The browser gives back a one-time code, and the code only works together with the verifier, which never
  * leaves this process. The CLI sees no password and no session.
  */
-export async function requestToken(context: Context, url: string): Promise<NewToken> {
+export async function requestToken(context: Context, url: string, wish: TokenWish = fromFlags(context)): Promise<NewToken> {
   if (context.dryRun) throw new UsageError('A sign-in has no dry run');
   const { io } = context;
-  const days = context.number('days') ?? 90;
+  const days = wish.days ?? 90;
   if (days < 1 || days > 365) throw new UsageError('--days is 1 to 365');
 
   const verifier = random();
   const state = random();
   const page = new URL('/admin/cli', url);
   page.search = new URLSearchParams({
-    name: context.text('name') ?? `authctl on ${hostname()}`,
-    scope: context.on('read-only') ? 'read' : 'write',
+    name: wish.name ?? `authctl on ${hostname()}`,
+    scope: wish.readOnly ? 'read' : 'write',
     days: String(days),
     challenge: createHash('sha256').update(verifier).digest('base64url'),
     state,
-    ...(context.text('project') && { project: context.text('project')! }),
+    ...(wish.project && { project: wish.project }),
   }).toString();
 
-  const code = context.on('no-browser') ? await codeByHand(io, page) : await codeFromBrowser(io, page, state);
+  const code = wish.noBrowser ? await codeByHand(io, page) : await codeFromBrowser(io, page, state);
   const { data } = await call<NewToken>(io, url, 'POST', '/api/admin/cli/token', { body: { code, verifier } });
   return data;
 }
@@ -62,37 +79,60 @@ async function codeByHand(io: Io, page: URL): Promise<string> {
   return (await io.ask('Code: ')).trim();
 }
 
-/** Wait on this machine for the browser to bring the code. Nothing outside it can reach the address. */
-async function codeFromBrowser(io: Io, page: URL, state: string): Promise<string> {
+interface Wait {
+  /** A fixed port, for a provider that has to know the address. Any free one otherwise. */
+  port?: number;
+  /** What to open, once the port is known. */
+  address(port: number): string;
+  /** What the browser brought: a value, an error, or nothing when the call is not for us. */
+  accept(query: URLSearchParams): { value: string } | { error: string } | undefined;
+  ask: string;
+}
+
+/** Wait on this machine for the browser to bring an answer. Nothing outside it can reach the address. */
+export async function waitForBrowser(io: Io, { port = 0, address, accept, ask }: Wait): Promise<string> {
   let timer: NodeJS.Timeout | undefined;
   const server = createServer();
   try {
     return await new Promise<string>((resolve, reject) => {
       server.on('request', (request, response) => {
-        const answer = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams;
-        const code = answer.get('code');
-        const denied = answer.get('error') === 'denied';
-        // Another page may call this address too. Only the one that was opened knows the state.
-        const mine = answer.get('state') === state && Boolean(code || denied);
-        response.writeHead(mine ? 200 : 400, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
-        response.end(!mine ? 'This is not the sign-in that authctl waits for.'
-          : denied ? 'Cancelled. You can close this tab.'
-            : 'Approved. Go back to the terminal. You can close this tab.');
-        if (mine) response.on('close', () => (denied ? reject(new CliError('The sign-in was cancelled in the browser')) : resolve(code!)));
+        const answer = accept(new URL(request.url ?? '/', 'http://127.0.0.1').searchParams);
+        response.writeHead(answer ? 200 : 400, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
+        response.end(!answer ? 'This is not the sign-in that authctl waits for.'
+          : 'error' in answer ? `${answer.error}. You can close this tab.`
+            : 'Done. Go back to the terminal. You can close this tab.');
+        if (answer) response.on('close', () => ('error' in answer ? reject(new CliError(answer.error)) : resolve(answer.value)));
       });
-      server.on('error', reject);
-      server.listen(0, '127.0.0.1', () => {
-        page.searchParams.set('port', String((server.address() as AddressInfo).port));
-        io.err(`Approve the sign-in in your browser. If it did not open, go to:\n\n  ${page}\n\n`);
-        io.open(page.toString());
+      server.on('error', (error: NodeJS.ErrnoException) => reject(
+        error.code === 'EADDRINUSE' ? new CliError(`Port ${port} is taken. Choose another one with --port`) : error,
+      ));
+      server.listen(port, '127.0.0.1', () => {
+        const url = address((server.address() as AddressInfo).port);
+        io.err(`${ask} If it did not open, go to:\n\n  ${url}\n\n`);
+        io.open(url);
       });
-      timer = setTimeout(() => reject(new CliError('Nobody approved the sign-in in five minutes')), WAIT_MS);
+      timer = setTimeout(() => reject(new CliError('Nobody finished the sign-in in five minutes')), WAIT_MS);
     });
   } finally {
     clearTimeout(timer);
     server.close();
   }
 }
+
+const codeFromBrowser = (io: Io, page: URL, state: string) => waitForBrowser(io, {
+  ask: 'Approve the sign-in in your browser.',
+  address: (port) => {
+    page.searchParams.set('port', String(port));
+    return page.toString();
+  },
+  accept: (query) => {
+    // Another page may call this address too. Only the one that was opened knows the state.
+    if (query.get('state') !== state) return undefined;
+    if (query.get('error') === 'denied') return { error: 'The sign-in was cancelled in the browser' };
+    const code = query.get('code');
+    return code ? { value: code } : undefined;
+  },
+});
 
 /** End a token with itself. A token that is already over counts as ended. */
 export async function endToken(io: Io, target: { url: string; token: string }): Promise<boolean> {

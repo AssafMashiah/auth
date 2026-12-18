@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS projects (
     -- Site URL configuration
     site_url TEXT,
     redirect_urls TEXT, -- JSON array string
+    web_origins TEXT, -- JSON array string
 
     -- Timestamps
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -278,6 +279,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_user
     ON audit_logs(user_id, created_at) WHERE user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_audit_logs_admin
     ON audit_logs(admin_user_id, created_at) WHERE admin_user_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
 
 -- ============================================================
 -- ADMIN USERS TABLE

@@ -79,15 +79,15 @@ if (result.success) {
 
 ----------------------------------------
 TITLE: Retrieve Audit Logs
-DESCRIPTION: Fetch audit logs via Admin API. Supports filtering by project, event type, and pagination.
+DESCRIPTION: Fetch audit logs via Admin API. Newest first. Filters by project, event type and time. To follow the log, ask again with the time of the last entry and skip the ids you have.
 ```typescript
 // GET /api/admin/audit-logs
 // Headers: { Authorization: 'Bearer aat_...' }
 const params = new URLSearchParams({
   projectId: 'optional-project-id',
   eventType: 'user_login', // optional
-  limit: '50',
-  offset: '0'
+  since: '2026-01-31T12:00:00Z', // optional, from this time on
+  limit: '50'
 });
 
 const response = await fetch(`https://your-worker.com/api/admin/audit-logs?${params}`, {
@@ -297,6 +297,32 @@ const response = await fetch('https://your-worker.com/api/admin/email-templates/
     bodyHtml: '<h1>Welcome!</h1><p>Click here: <a href="{{confirmation_url}}">Confirm Email</a></p>',
     bodyText: 'Welcome! Confirm here: {{confirmation_url}}'
   })
+});
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Send Yourself a Test Email
+DESCRIPTION: Send one template of a project with made-up values. It always goes to the admin behind the token.
+```typescript
+// POST /api/admin/projects/:projectId/email-templates/:type/test
+const response = await fetch('https://your-worker.com/api/admin/projects/PROJECT_ID/email-templates/welcome/test', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${adminApiToken}` }
+});
+// { success: true, data: { to: 'you@example.com', type: 'welcome' } }, or 502 with the reason
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Let a Web App Call the Service
+DESCRIPTION: A browser may call /api/auth/:projectId only from an address the project knows. The list replaces the one before.
+```typescript
+// PUT /api/admin/projects/:projectId
+await fetch('https://your-worker.com/api/admin/projects/PROJECT_ID', {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminApiToken}` },
+  body: JSON.stringify({ webOrigins: ['https://my.app', 'http://localhost:3000'] }) // no path, https or localhost
 });
 ```
 ----------------------------------------

@@ -5,6 +5,16 @@ import { ValidationError } from './errors';
 // PROJECT VALIDATION
 // ============================================================
 
+/** The address of a web app as a browser sends it: scheme, host and port. Plain http only on this computer. */
+const webOrigin = z.string().refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  return url.origin === value && !value.includes('*') && (url.protocol === 'https:' || (url.protocol === 'http:' && local));
+}, 'Each web origin is a full address without a path, such as https://app.example.com');
+
+const webOrigins = z.array(webOrigin).max(50).describe('Web addresses whose pages may call the sign-in routes of the project');
+
 export const createProjectSchema = z.object({
   name: z.string()
     .min(3, 'Name must be at least 3 characters')
@@ -23,6 +33,7 @@ export const createProjectSchema = z.object({
   redirectUrls: z.array(
     z.string().url('Each redirect URL must be a valid URL')
   ).optional(),
+  webOrigins: webOrigins.optional(),
 });
 
 export const updateProjectSchema = z.object({
@@ -44,6 +55,7 @@ export const updateProjectSchema = z.object({
   redirectUrls: z.array(
     z.string().url('Each redirect URL must be a valid URL')
   ).nullable().optional(),
+  webOrigins: webOrigins.nullable().optional(),
 });
 
 // ============================================================

@@ -1,4 +1,5 @@
 import { seg } from '../api.ts';
+import { pick } from '../ask.ts';
 import { given, somethingToChange, type Command, type Context } from '../command.ts';
 import { CliError, UsageError } from '../errors.ts';
 import { table } from '../format.ts';
@@ -69,15 +70,16 @@ mailjet also takes secretKey, and smtp takes host, port, secure, username and pa
       ? settings((await context.io.stdin()).split(/\r?\n/).filter((line) => line.trim()), true)
       : {};
     const config = { ...open, ...secret };
-    const service = context.text('service');
     const before = (await all(context)).find((p) => p.name === name);
-    if (!before && !service) throw new UsageError('A new email provider needs --service');
-    if (!before && !context.text('from-email')) throw new UsageError('A new email provider needs --from-email');
+    const service = context.text('service') ?? (before ? undefined
+      : context.io.interactive ? await pick(context, 'Service', EMAIL_SERVICES.map((value) => ({ value })))
+        : await context.needed('service', 'Service', 'A new email provider'));
+    const fromEmail = before ? context.text('from-email') : await context.needed('from-email', 'Sender address', 'A new email provider');
 
     const change = somethingToChange(given({
       provider: service,
       type: service && (service === 'smtp' ? 'smtp' : 'api'),
-      fromEmail: context.text('from-email'),
+      fromEmail,
       fromName: context.text('from-name'),
       // The stored secrets come back masked, and the service puts them back where it sees the mask.
       config: Object.keys(config).length ? { ...(service && service !== before?.provider ? {} : before?.config), ...config } : undefined,

@@ -70,9 +70,11 @@ by itself. See [docs/MCP.md](docs/MCP.md).
 
 ```bash
 npm install -g ./cli
-authctl login --url https://auth.example.com
-authctl projects describe my_app
+cd ../my-app
+authctl setup
 ```
+
+`setup` signs you in, creates the project, writes the config of the app and prints a prompt for your coding agent.
 
 Every command works with flags alone, so scripts and agents can use it too. See [cli/README.md](cli/README.md).
 
@@ -124,7 +126,8 @@ Follow [docs/SECURITY-BOOTSTRAP.md](docs/SECURITY-BOOTSTRAP.md) for a setup addr
 Browsers may call the API from its own domain only. Two settings open it to other origins, each a comma-separated list of
 full origins such as `https://app.example.com`:
 
-- `CLIENT_ORIGINS` for the web apps that sign their users in with `/api/auth`.
+- `CLIENT_ORIGINS` for web apps that may call `/api/auth` of every project. To open one project only, add the address
+  under **Web addresses** of the project. That needs no deploy.
 - `ADMIN_DOMAIN` for pages on another domain that call `/api/admin`.
 
 A Cloudflare custom rule can also block requests for anything but the admin and the API:

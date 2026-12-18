@@ -60,6 +60,7 @@ const sessionId = z.string().min(1).describe('The id of the session, as in membe
 const templateType = z.enum([
   'welcome', 'confirmation', 'password_reset', 'magic_link', 'email_change', 'otp', 'invite',
   'followup_member', 'followup_other',
+  'email_changed', 'address_changed', 'password_changed', 'sessions_ended', 'account_deleted',
 ]);
 const template = {
   subject: z.string().min(1),
@@ -134,7 +135,8 @@ export const ROUTE_TOOLS: RouteTool[] = [
     title: 'Create a project',
     description:
       'Add an app to the service, with a user table of its own. siteUrl is where the links in emails lead, and ' +
-      'redirectUrls are the only addresses a provider sign-in may return to. Needs a super admin.',
+      'redirectUrls are the only addresses a provider sign-in may return to. webOrigins are the web addresses ' +
+      'whose pages may call the sign-in routes. Needs a super admin.',
     method: 'POST',
     path: '/api/admin/projects',
     input: z.strictObject(createProjectSchema.shape),
@@ -142,7 +144,7 @@ export const ROUTE_TOOLS: RouteTool[] = [
   {
     name: 'update_project',
     title: 'Update a project',
-    description: 'Change the settings that are given and leave the others. redirectUrls replaces the whole list.',
+    description: 'Change the settings that are given and leave the others. redirectUrls and webOrigins replace the whole list.',
     method: 'PUT',
     path: '/api/admin/projects/:projectId',
     input: z.strictObject({ projectId, ...updateProjectSchema.shape }),
@@ -356,6 +358,16 @@ export const ROUTE_TOOLS: RouteTool[] = [
     input: z.strictObject({ projectId, type: templateType, ...template }),
   },
   {
+    name: 'send_test_email',
+    title: 'Send a test email',
+    description:
+      'Send one email of a project with made-up values, to see that emails go out. It goes to the admin behind ' +
+      'this token and to nobody else.',
+    method: 'POST',
+    path: '/api/admin/projects/:projectId/email-templates/:type/test',
+    input: z.strictObject({ projectId, type: templateType }),
+  },
+  {
     name: 'reset_project_email_template',
     title: 'Go back to the default email template',
     description: 'Remove a template of a project, so that the default is used again.',
@@ -433,6 +445,7 @@ export const ROUTE_TOOLS: RouteTool[] = [
     input: z.strictObject({
       projectId: projectId.optional(),
       eventType: z.string().optional().describe('For example user_login, admin_action or email_confirmation_failed'),
+      since: z.string().optional().describe('Only from this time on, such as 2026-01-31T12:00:00Z'),
       limit: z.number().int().min(1).max(200).default(50),
     }),
   },

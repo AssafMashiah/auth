@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -27,6 +27,9 @@ export async function cliFixture() {
   await insertAdmin(sqlite, 'root', 'super_admin');
 
   const home = mkdtempSync(join(tmpdir(), 'authctl-'));
+  /** The folder of the app that the commands run in. */
+  const app_ = join(home, 'code', 'my-app');
+  mkdirSync(app_, { recursive: true });
   const calls: string[] = [];
   const shell: Record<string, string | undefined> = { AUTHCTL_URL: URL_ };
 
@@ -41,12 +44,14 @@ export async function cliFixture() {
     const code = await run(args, {
       env: shell,
       home,
+      cwd: app_,
       interactive: false,
       out: (text) => { out += text; },
       err: (text) => { err += text; },
       stdin: async () => options.input ?? '',
       ask: async () => { throw new Error('Nobody is there to answer'); },
       open: () => {},
+      sleep: async () => { throw new Error('Nothing here waits'); },
       fetch: async (url, init) => {
         const request = new Request(url as string, init);
         calls.push(`${request.method} ${new URL(request.url).pathname}`);
@@ -60,7 +65,7 @@ export async function cliFixture() {
   };
 
   return {
-    sqlite, env, api, home, shell, calls, token, cli,
+    sqlite, env, api, home, app: app_, shell, calls, token, cli,
     admin: (id: string, role: Role) => insertAdmin(sqlite, id, role),
     close: () => { sqlite.close(); rmSync(home, { recursive: true, force: true }); },
   };

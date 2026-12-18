@@ -1,8 +1,16 @@
 import { parseArgs } from 'node:util';
 import { Api } from './api.ts';
-import { target } from './config.ts';
+import { projectFile, target } from './config.ts';
 import { CliError, UsageError } from './errors.ts';
 import type { Io } from './io.ts';
+
+/** One of the things to choose from in a question. */
+export interface Choice {
+  value: string;
+  label?: string;
+}
+
+type Choices = (context: Context) => Choice[] | Promise<Choice[]>;
 
 export interface FlagSpec {
   help: string;
@@ -11,16 +19,25 @@ export interface FlagSpec {
   required?: boolean;
   multiple?: boolean;
   choices?: readonly string[];
+  /** What a person can choose from when a required flag is missing. */
+  pick?: Choices;
 }
 
 export interface Command {
   name: string;
+  /** Other names that work too. */
+  aliases?: string[];
   /** Names of the arguments, in order. One that ends with ? may be left out. */
   args?: string[];
   summary: string;
   /** More for the help page: rules and examples. */
   details?: string;
   flags?: Record<string, FlagSpec>;
+  /** What a person can choose from for a missing argument, and how it is asked. */
+  picks?: Record<string, Choices>;
+  questions?: Record<string, string>;
+  /** Too dangerous to take the project from authctl.json. */
+  neverGuess?: boolean;
   run(context: Context, ...args: string[]): Promise<void>;
 }
 
@@ -29,14 +46,22 @@ export const GLOBAL_FLAGS: Record<string, FlagSpec> = {
   json: { help: 'Print the raw data as JSON' },
   'dry-run': { help: 'Show the change without making it' },
   yes: { help: 'Do not ask before a delete' },
+  'no-input': { help: 'Never ask anything. What is missing is an error' },
+  agent: { help: 'Answer as for an agent: JSON, and no questions' },
   help: { help: 'Show help' },
 };
 
-export const PROJECT: Record<string, FlagSpec> = { project: { value: 'ID', required: true, help: 'The project' } };
+export const projectChoices: Choices = async (context) =>
+  (await context.api.get<any[]>('/projects')).data.map((project) => ({ value: project.id, label: project.name }));
 
-type Values = Record<string, string | boolean | string[] | undefined>;
+export const PROJECT: Record<string, FlagSpec> = {
+  project: { value: 'ID', required: true, help: 'The project', pick: projectChoices },
+};
 
-/** Read the arguments of one command, or say what is wrong with them. Never repeats a value: it may be a secret. */
+export type Values = Record<string, string | boolean | string[] | undefined>;
+
+/** Read the arguments of one command, or say what is wrong with them. Never repeats a value: it may be a secret.
+ * What is missing is not an error yet: `complete` in ask.ts looks for it. */
 export function parse(command: Command, argv: string[]): { values: Values; args: string[] } {
   const specs = { ...GLOBAL_FLAGS, ...command.flags };
   let parsed;
@@ -63,16 +88,14 @@ export function parse(command: Command, argv: string[]): { values: Values; args:
   if (values.help) return { values, args };
 
   const names = command.args ?? [];
-  const missing = names.slice(args.length).find((name) => !name.endsWith('?'));
-  if (missing) throw new UsageError(`${command.name} needs ${missing}`);
   const secret = Object.keys(specs).find((name) => specs[`${name}-stdin`] && values[name]);
-  if (args.length > names.length && secret) {
+  const tooMany = args.length > names.length && !names.at(-1)?.endsWith('...');
+  if (tooMany && secret) {
     throw new UsageError(`A secret never goes in an argument. Use --${secret}-stdin, or --${secret} alone to be asked.`);
   }
-  if (args.length > names.length) throw new UsageError(`${command.name} does not take "${args[names.length]}"`);
+  if (tooMany) throw new UsageError(`${command.name} does not take "${args[names.length]}"`);
   for (const [name, spec] of Object.entries(specs)) {
     const value = values[name];
-    if (spec.required && !value) throw new UsageError(`${command.name} needs --${name}`);
     if (spec.choices && typeof value === 'string' && !spec.choices.includes(value)) {
       throw new UsageError(`--${name} is one of ${spec.choices.join(', ')}`);
     }
@@ -98,6 +121,12 @@ export class Context {
   /** The service. Looked up at the first use, so that a mistake in the flags is told first. */
   get api(): Api {
     return (this.connected ??= new Api(this.io, target(this.io, this.text('env')), this.dryRun));
+  }
+
+  /** The project of the app in this folder, when that app uses the service this command talks to. */
+  get ownProject(): string | undefined {
+    const file = projectFile(this.io);
+    return file && file.url === this.api.url ? file.project : undefined;
   }
 
   text(flag: string): string | undefined {
@@ -135,6 +164,16 @@ export class Context {
     if (!ask) return undefined;
     if (!this.io.interactive) throw new UsageError(`Give it with --${flag}-stdin`);
     return (await this.io.ask(`${question}: `, true)) || undefined;
+  }
+
+  /** A value that this run turns out to need. `flag` is how to give it where nobody can answer. */
+  async needed(flag: string, question: string, why: string): Promise<string> {
+    const value = this.text(flag);
+    if (value) return value;
+    if (!this.io.interactive) throw new UsageError(`${why} needs --${flag}`);
+    const answer = (await this.io.ask(`${question}: `)).trim();
+    if (!answer) throw new UsageError(`${why} needs --${flag}`);
+    return answer;
   }
 
   /** Ask before something is gone for good. `typed` makes the person write the name of it. */

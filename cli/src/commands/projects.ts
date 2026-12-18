@@ -1,7 +1,8 @@
 import { type Api, seg } from '../api.ts';
-import { given, somethingToChange, type Command, type Context, type FlagSpec } from '../command.ts';
-import { CliError, UsageError } from '../errors.ts';
+import { given, projectChoices, somethingToChange, type Command, type Context, type FlagSpec } from '../command.ts';
+import { UsageError } from '../errors.ts';
 import { fields, plain, table } from '../format.ts';
+import { inspect } from '../problems.ts';
 
 const ENVIRONMENTS = ['development', 'staging', 'production'] as const;
 
@@ -10,6 +11,7 @@ const FIELDS: Record<string, FlagSpec> = {
   description: { value: 'TEXT', help: 'What the project is' },
   'site-url': { value: 'URL', help: 'Where the app lives. Links in emails go there' },
   'redirect-url': { value: 'URL', multiple: true, help: 'Where a provider sign-in may return to. Repeat for more' },
+  'web-origin': { value: 'URL', multiple: true, help: 'A web app that may sign people in from the browser. Repeat for more' },
   'jwt-expiry': { value: 'SECONDS', help: 'How long an access token lasts, 60 to 86400' },
   'refresh-expiry': { value: 'SECONDS', help: 'How long a refresh token lasts, 3600 to 2592000' },
 };
@@ -19,6 +21,7 @@ const fromFlags = (context: Context) => given({
   description: context.text('description'),
   siteUrl: context.text('site-url'),
   redirectUrls: context.list('redirect-url'),
+  webOrigins: context.list('web-origin'),
   jwtExpirySeconds: context.number('jwt-expiry'),
   refreshTokenExpirySeconds: context.number('refresh-expiry'),
 });
@@ -35,6 +38,7 @@ const details = (p: any) => fields([
   ['Status', status(p)],
   ['Site URL', p.siteUrl],
   ['Redirect URLs', p.redirectUrls],
+  ['Web origins', p.webOrigins],
   ['Access token', `${p.jwtExpirySeconds} s`],
   ['Refresh token', `${p.refreshTokenExpirySeconds} s`],
 ]);
@@ -57,7 +61,9 @@ const list: Command = {
 
 const get: Command = {
   name: 'projects get',
+  aliases: ['projects show'],
   args: ['PROJECT'],
+  picks: { PROJECT: projectChoices },
   summary: 'Show a project',
   async run(context, id) {
     const project = await getProject(context.api, id);
@@ -84,6 +90,7 @@ const create: Command = {
 const update: Command = {
   name: 'projects update',
   args: ['PROJECT'],
+  picks: { PROJECT: projectChoices },
   summary: 'Change a project. What you leave out stays as it is',
   details: 'An empty value clears a field: --site-url "" or --redirect-url "".',
   flags: {
@@ -91,14 +98,23 @@ const update: Command = {
     'redirect-url': { ...FIELDS['redirect-url'], help: 'Replace the redirect URLs. Repeat for more' },
     'add-redirect-url': { value: 'URL', multiple: true, help: 'Add a redirect URL and keep the others' },
     'remove-redirect-url': { value: 'URL', multiple: true, help: 'Remove a redirect URL and keep the others' },
+    'web-origin': { ...FIELDS['web-origin'], help: 'Replace the web origins. Repeat for more' },
+    'add-web-origin': { value: 'URL', multiple: true, help: 'Add a web origin and keep the others' },
+    'remove-web-origin': { value: 'URL', multiple: true, help: 'Remove a web origin and keep the others' },
     enable: { help: 'Let the app sign people in' },
     disable: { help: 'Refuse every sign-in of the app' },
   },
   async run(context, id) {
-    const { description, siteUrl, redirectUrls, ...rest } = fromFlags(context);
-    const [add, remove] = [context.list('add-redirect-url'), context.list('remove-redirect-url')];
-    if (redirectUrls && (add || remove)) {
-      throw new UsageError('--redirect-url replaces the list. Give it alone, or use --add-redirect-url and --remove-redirect-url');
+    const { description, siteUrl, redirectUrls, webOrigins, ...rest } = fromFlags(context);
+    const lists = [
+      { field: 'redirectUrls', flag: 'redirect-url', whole: redirectUrls },
+      { field: 'webOrigins', flag: 'web-origin', whole: webOrigins },
+    ].map((each) => ({ ...each, add: context.list(`add-${each.flag}`), remove: context.list(`remove-${each.flag}`) }))
+      .filter(({ whole, add, remove }) => whole || add || remove);
+    for (const { flag, whole, add, remove } of lists) {
+      if (whole && (add || remove)) {
+        throw new UsageError(`--${flag} replaces the list. Give it alone, or use --add-${flag} and --remove-${flag}`);
+      }
     }
     const body: Record<string, unknown> = somethingToChange({
       ...rest,
@@ -106,14 +122,15 @@ const update: Command = {
         enabled: context.toggle('enable', 'disable'),
         description: description === undefined ? undefined : description || null,
         siteUrl: siteUrl === undefined ? undefined : siteUrl || null,
-        redirectUrls: redirectUrls ? redirectUrls.filter(Boolean) : add || remove ? [] : undefined,
       }),
+      ...Object.fromEntries(lists.map(({ field, whole }) => [field, whole?.filter(Boolean) ?? []])),
     });
-    if (add || remove) {
-      const now: string[] = (await getProject(context.api, id)).redirectUrls ?? [];
-      body.redirectUrls = [...new Set([...now, ...(add ?? [])])].filter((url) => !remove?.includes(url));
+    const before = lists.some(({ whole }) => !whole) ? await getProject(context.api, id) : {};
+    for (const { field, whole, add, remove } of lists) {
+      const list = whole ? whole.filter(Boolean)
+        : [...new Set([...(before[field] ?? []), ...(add ?? [])])].filter((url) => !remove?.includes(url as string));
+      body[field] = list.length ? list : null;
     }
-    if (Array.isArray(body.redirectUrls) && body.redirectUrls.length === 0) body.redirectUrls = null;
 
     const { data } = await context.api.send('PUT', `/projects/${seg(id)}`, body);
     context.print(data, () => details(data));
@@ -123,6 +140,8 @@ const update: Command = {
 const remove: Command = {
   name: 'projects delete',
   args: ['PROJECT'],
+  picks: { PROJECT: projectChoices },
+  neverGuess: true,
   summary: 'Delete a project with all of its users',
   async run(context, id) {
     await context.confirm(`This deletes ${id} and every user in it. There is no way back.`, id);
@@ -131,54 +150,24 @@ const remove: Command = {
   },
 };
 
-/** The answer, or nothing when this token may not ask. */
-const ifAllowed = <T>(answer: Promise<{ data: T }>): Promise<T | undefined> =>
-  answer.then(({ data }) => data, (error) => {
-    if (error instanceof CliError && error.status === 403) return undefined;
-    throw error;
-  });
-
-/** The web origins of the app. An address with another scheme belongs to a native app, which needs no CORS. */
-function webOrigins(urls: string[]): string[] {
-  const parsed = urls.flatMap((url) => (URL.canParse(url) ? [new URL(url)] : []));
-  return [...new Set(parsed.filter((url) => /^https?:$/.test(url.protocol)).map((url) => url.origin))];
-}
-
 const describe: Command = {
   name: 'projects describe',
   args: ['PROJECT'],
+  picks: { PROJECT: projectChoices },
   summary: 'Show what an app needs to use the project, and what is still missing',
   async run(context, id) {
-    const { api, io } = context;
-    const project = await getProject(api, id);
-    const providers = await ifAllowed(api.get<any[]>(`/projects/${seg(id)}/oauth`));
-    const email = await ifAllowed(api.get<any[]>('/email-providers'));
+    const { api } = context;
+    const { project, providers, problems } = await inspect(context, id);
     const redirectUrls: string[] = project.redirectUrls ?? [];
     const base = `${api.url}/api/auth/${project.id}`;
-
-    const missing: string[] = [];
-    if (!project.enabled) missing.push('The project is disabled. Nobody can sign in.');
-    if (!project.siteUrl) missing.push('No site URL. The links in emails have no app to go to.');
-    if (redirectUrls.length === 0) missing.push('No redirect URL. A sign-in with a provider cannot return to the app.');
-    if (email && !email.some((p) => p.enabled && (p.isDefault || p.isFallback))) {
-      missing.push('No default email provider. Emails only go out if the service has one built in.');
-    }
-    for (const origin of webOrigins([project.siteUrl, ...redirectUrls].filter(Boolean))) {
-      if (origin === api.url) continue;
-      const response = await io.fetch(`${base}/login`, {
-        method: 'OPTIONS',
-        headers: { Origin: origin, 'Access-Control-Request-Method': 'POST' },
-      }).catch(() => undefined);
-      if (response && response.headers.get('access-control-allow-origin') !== origin) {
-        missing.push(`${origin} may not call the service from a browser. Add it to CLIENT_ORIGINS and deploy the service.`);
-      }
-    }
+    const missing = problems.map(({ problem, fix, unsure }) => `${problem} ${unsure ? 'Try' : 'Fix'}: ${fix}`);
 
     const answer = {
       baseUrl: api.url,
       projectId: project.id,
       siteUrl: project.siteUrl,
       redirectUrls,
+      webOrigins: project.webOrigins ?? [],
       endpoints: {
         register: `POST ${base}/register`,
         login: `POST ${base}/login`,

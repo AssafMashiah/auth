@@ -28,8 +28,9 @@ configuration of step 2, ready to copy.
 
 ### 2. Add the server
 
-For Claude Code, commit this as `.mcp.json` in the other project. It holds no
-secret:
+`authctl setup` and `authctl mcp add` write this file for you. To do it by
+hand for Claude Code, commit this as `.mcp.json` in the other project. It holds
+no secret:
 
 ```json
 {

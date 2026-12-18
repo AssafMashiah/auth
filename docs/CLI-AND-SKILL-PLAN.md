@@ -147,10 +147,11 @@ their project offers today.
 
 ## Phase 3: CLI
 
-Status: doing. The first version is built: sign-in and the named commands. It is
-on the dev Worker since 2026-12-18, where `authctl login` with Google and the
-approval page worked the same day. In production since 2026-12-18. Usage is in
-[cli/README.md](../cli/README.md), and "Order of work" below says what is left.
+Status: doing. Sign-in and the named commands are in production since
+2026-12-18. The rest is built and tested on a branch, and waits for a merge:
+`setup`, `doctor`, the `test` commands, `api`, `logs tail` and questions for
+missing values. Usage is in [cli/README.md](../cli/README.md). "Order of work"
+below says what is left.
 
 `authctl` should feel like the Auth0 CLI and the PostHog wizard: one command
 gets a person from nothing to working sign-in, every command asks for what is
@@ -171,7 +172,7 @@ were read on 2026-12-17.
 | PostHog | `npx ... wizard` needs no install and works on your code | `npx authctl setup`, which passes the code work to the agent you already have |
 | PostHog | `hog api` runs the tools of their MCP server | `authctl api` runs the tools of ours |
 | PostHog | `hog mcp add` and `hog skills add` | `authctl mcp add` and `authctl skill add` |
-| PostHog | `posthog.json` in the project, the token in the keychain | `auth.json` in the project, the token in the keychain |
+| PostHog | `posthog.json` in the project, the token in the keychain | `authctl.json` in the project, the token in the keychain |
 | PostHog | Its own exit code when a person has to act | Exit code 3 |
 
 One thing we leave out: the PostHog wizard runs its own paid AI agent that
@@ -210,7 +211,7 @@ $ npx authctl setup
   This will
     + create project my-app
     + switch on Google
-    + write auth.json, and 2 lines in .env.local
+    + write authctl.json, and 2 lines in .env.local
     + add the auth server to .mcp.json
   ? Continue?  Yes
 
@@ -310,7 +311,7 @@ this kind of sign-in can be abused by sending somebody else a code.
 | What is stored | Where |
 | --- | --- |
 | The token | The macOS keychain. Elsewhere, a file that only you can read |
-| Which service and project | `auth.json` in the app. No secret, so it is committed |
+| Which service and project | `authctl.json` in the app. No secret, so it is committed |
 | Named targets, such as production and dev | `~/.config/authctl/config.json` |
 
 ### What the service still needs
@@ -319,7 +320,8 @@ this kind of sign-in can be abused by sending somebody else a code.
 | --- | --- |
 | A terminal cannot get a token. Only a signed-in browser can create one | One table for waiting sign-ins, routes to start, approve and collect, and the page `/admin/connect` |
 | `audit-logs` takes a limit and no starting point, so `logs tail` would read the same rows again | An optional `since` on that route |
-| A new web address needs a deploy, because `CLIENT_ORIGINS` is a Worker variable. `setup` could not finish | Phase 4 comes before `setup` |
+| A new web address needs a deploy, because `CLIENT_ORIGINS` is a Worker variable. `setup` could not finish | Each project has its own `webOrigins`. The variable still works for every project |
+| `test email` has no route | `POST /api/admin/projects/:id/email-templates/:type/test`, which sends to the admin who asks |
 | Only a super admin can change a provider | Nothing. `setup` says so before it starts |
 
 ### Order of work
@@ -327,29 +329,28 @@ this kind of sign-in can be abused by sending somebody else a code.
 | Step | Contents | Status |
 | --- | --- | --- |
 | 3.1 | Sign-in from a terminal: table, routes, page, `login`, `logout`, `whoami` | done, in production since 2026-12-18 |
-| 3.2 | `authctl api`, output, prompts, agent mode, exit codes | doing: `--json`, `--dry-run`, hidden prompts and exit codes 0 to 2 are built |
-| 3.3 | Named commands for projects, users, providers, templates, email, logs | doing: all built, with the differences below |
-| 3.4 | Phase 4 for web origins | todo |
-| 3.5 | `setup`, `describe`, `doctor`, `mcp add`, `skill add` | doing: `projects describe` is built |
-| 3.6 | `test login`, `test email`, `logs tail`, `completion`, `upgrade` | todo |
+| 3.2 | `authctl api`, output, prompts, agent mode, exit codes | done, not merged yet |
+| 3.3 | Named commands for projects, users, providers, templates, email, logs | done, in production since 2026-12-18. The questions for missing values are not merged yet |
+| 3.4 | Web origins for each project, from phase 4 | done, not merged yet |
+| 3.5 | `setup`, `describe`, `doctor`, `mcp add` | done, not merged yet. `skill add` comes with phase 5 |
+| 3.6 | `test login`, `test email`, `logs tail`, `completion` | done, not merged yet. `test login` with a real provider is tested with mocks only |
+| 3.7 | `upgrade`, and a note when a new version is out | todo: needs npm, see question 6 |
 
 After 3.2 an agent can already do everything from the command line. After 3.5 a
 new app gets sign-in with one command.
 
-### Where the first version differs
+### Where it differs from the design
 
-The first version was written before this design was merged. Each line is either
-changed to match the design or kept on purpose, see question 10.
+Each line is kept on purpose. Question 10 is about the first one.
 
 | Design | Built |
 | --- | --- |
 | A short code that you compare, approved at `/admin/connect` | The browser hands a one-time code to the running command, approved at `/admin/cli`. The code works only with a secret that stays in the command, lasts five minutes and is stored as a hash in `admin_cli_codes` |
-| The token in the macOS keychain | A file that only you can read, on every system |
-| A missing flag is asked for, with pickers | Only secrets and confirmations are asked for. Any other missing flag is an error that names it |
-| `show`, `use` and `logs list` | `get`, `envs use` and `audit` |
-| `auth.json` in the app names the project | `--project` on each command |
+| `auth.json` in the app | `authctl.json`, because Composer and Codex have an `auth.json` with secrets in it. It never decides where a token is sent: it only picks among the services you signed in to |
+| `show` and `use` | `get` and `envs use` came first. Both names work |
+| `setup` starts Claude Code | It prints the prompt, see question 8 |
 | Creating a token stays in the browser | `tokens create` opens the same approval page, so an admin still approves each token |
-| `@clack/prompts` for questions | No dependencies, and it runs from source on Node 24 with no build |
+| `@clack/prompts` for questions | Numbered lists. There are no dependencies, and it runs from source on Node 24 with no build |
 
 A new default email provider also takes over from the one before. Earlier, both
 stayed marked as the default and the old one kept sending.
@@ -358,11 +359,10 @@ stayed marked as the default and the old one kept sending.
 
 - A package of its own in `cli/`, in TypeScript on Node 24, so the Worker
   bundle stays as it is.
-- Arguments are parsed with `util.parseArgs` from Node. Prompts use
-  `@clack/prompts`, which has the pickers, hidden input and progress lines shown
-  above. It is the only new dependency so far.
-- `setup` recognises Next.js, React with Vite, Expo, Hono and plain Node first.
-  It asks when it recognises nothing.
+- Arguments are parsed with `util.parseArgs` from Node. There are no
+  dependencies.
+- `setup` recognises Next.js, Expo, Vite, Hono and plain Node. It asks when
+  there is no `package.json`.
 - `setup` can run again at any time. It finds what exists and changes only what
   is missing.
 - `test login` for Google listens on a fixed local address. That address has to
@@ -371,7 +371,8 @@ stayed marked as the default and the old one kept sending.
 
 ## Phase 4: settings that need a deploy
 
-Status: todo
+Status: doing. Web origins moved to phase 3 and are built there. Apple audiences
+and senders are todo.
 
 Move `CLIENT_ORIGINS`, `APPLE_AUDIENCES` and `PROJECT_SENDERS` to per-project
 rows that the CLI can edit. The Worker reads the row together with today's

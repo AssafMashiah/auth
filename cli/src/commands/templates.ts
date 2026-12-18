@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { seg } from '../api.ts';
-import { given, somethingToChange, type Command, type Context, type FlagSpec } from '../command.ts';
+import { PROJECT as REQUIRED_PROJECT, given, somethingToChange, type Command, type Context, type FlagSpec } from '../command.ts';
 import { CliError, UsageError } from '../errors.ts';
 import { fields, table } from '../format.ts';
 
@@ -9,6 +9,8 @@ export const TEMPLATE_TYPES = [
   'followup_member', 'followup_other',
   'email_changed', 'address_changed', 'password_changed', 'sessions_ended', 'account_deleted',
 ] as const;
+
+export const templateChoices = () => TEMPLATE_TYPES.map((value) => ({ value }));
 
 const PROJECT: Record<string, FlagSpec> = {
   project: { value: 'ID', help: 'The version of this project. Without it, the default of every project' },
@@ -58,7 +60,9 @@ const list: Command = {
 
 const get: Command = {
   name: 'templates get',
+  aliases: ['templates show'],
   args: ['TYPE'],
+  picks: { TYPE: templateChoices },
   summary: 'Show an email template',
   details: `  authctl templates get welcome --part html > welcome.html`,
   flags: { ...PROJECT, part: { value: 'PART', choices: ['subject', 'html', 'text'], help: 'Print only this: subject, html or text' } },
@@ -93,6 +97,7 @@ async function fileOrStdin(context: Context, flag: string): Promise<string | und
 const set: Command = {
   name: 'templates set',
   args: ['TYPE'],
+  picks: { TYPE: templateChoices },
   summary: 'Change an email template. What you leave out stays as it is',
   details: `A project that had no version of its own gets one, filled in from the default.
 
@@ -128,8 +133,9 @@ const set: Command = {
 const reset: Command = {
   name: 'templates reset',
   args: ['TYPE'],
+  picks: { TYPE: templateChoices },
   summary: 'Drop the version of a project and go back to the default',
-  flags: { project: { value: 'ID', required: true, help: 'The project' } },
+  flags: REQUIRED_PROJECT,
   async run(context, type) {
     checked(type);
     const project = context.text('project')!;

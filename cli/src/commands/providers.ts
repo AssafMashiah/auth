@@ -6,6 +6,8 @@ import { getProject } from './projects.ts';
 
 const NAMES = ['google', 'github', 'microsoft', 'apple', 'custom'] as const;
 
+const providerChoices = () => NAMES.map((value) => ({ value }));
+
 const pathOf = (context: Context) => `/projects/${seg(context.text('project')!)}/oauth`;
 
 async function lookUp(context: Context, name: string) {
@@ -34,6 +36,7 @@ const list: Command = {
 const set: Command = {
   name: 'providers set',
   args: ['PROVIDER'],
+  picks: { PROVIDER: providerChoices },
   summary: 'Add a provider, or change the one that is there',
   details: `PROVIDER is ${NAMES.join(', ')}. The first time it needs the client id and the secret of an OAuth client
 that you made with the provider. After that, what you leave out stays as it is.
@@ -51,8 +54,7 @@ that you made with the provider. After that, what you leave out stays as it is.
   },
   async run(context, name) {
     const before = await lookUp(context, name);
-    const clientId = context.text('client-id');
-    if (!before && !clientId) throw new UsageError(`A new provider needs --client-id`);
+    const clientId = before ? context.text('client-id') : await context.needed('client-id', 'Client id', 'A new provider');
     const clientSecret = await context.secret('client-secret', 'Client secret', !before);
     if (!before && !clientSecret) throw new UsageError('A new provider needs a client secret');
 
@@ -85,16 +87,17 @@ const turn = (enabled: boolean) => async (context: Context, name: string) => {
 };
 
 const enable: Command = {
-  name: 'providers enable', args: ['PROVIDER'], summary: 'Turn a provider on', flags: PROJECT, run: turn(true),
+  name: 'providers enable', args: ['PROVIDER'], picks: { PROVIDER: providerChoices }, summary: 'Turn a provider on', flags: PROJECT, run: turn(true),
 };
 
 const disable: Command = {
-  name: 'providers disable', args: ['PROVIDER'], summary: 'Turn a provider off and keep its settings', flags: PROJECT, run: turn(false),
+  name: 'providers disable', args: ['PROVIDER'], picks: { PROVIDER: providerChoices }, summary: 'Turn a provider off and keep its settings', flags: PROJECT, run: turn(false),
 };
 
 const remove: Command = {
   name: 'providers remove',
   args: ['PROVIDER'],
+  picks: { PROVIDER: providerChoices },
   summary: 'Remove a provider with its client id and secret',
   flags: PROJECT,
   async run(context, name) {
