@@ -85,8 +85,10 @@ that use the schema without any other change.
 - Creating and revoking tokens, managing admins and revealing a JWT secret need
   a signed-in browser.
 - Every write through the admin API is in the audit log with the name of the
-  token. The tools that start with `member_` call the public routes, which keep
-  their own log.
+  token, the route and the address of the caller. That row is not tied to the
+  project, so it outlives the project: the log of a project shows what changed,
+  and the full audit log shows which token changed it. The tools that start
+  with `member_` call the public routes, which keep their own log.
 - Values an agent sends or receives pass through its model. That includes the
   client secret of a provider and the password of a test member. Use test
   members for trying things out.

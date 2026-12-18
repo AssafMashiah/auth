@@ -90,8 +90,11 @@ tokens page: 16 reading tools and no writing ones, the projects, and the guide.
 After revoking, the same token got a 401.
 
 On 2026-12-18 the branch, merged with the new admin design, ran on dev and
-passed the same check. Writing tools and a coding agent have not been tried
-there yet.
+passed the same check. Then a write token limited to `test_project` saw 41
+tools, none to create or delete a project or manage admins, changed the
+description of the project and changed it back, and was refused another
+project. Each write was in the audit log with the name of the token. A coding
+agent connecting has not been tried there yet.
 
 Found on the way and fixed: `POST /api/admin/projects` accepted `siteUrl` and
 `redirectUrls` and did not store them.
