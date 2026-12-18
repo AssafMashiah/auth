@@ -83,6 +83,15 @@ import {
 import { AuthenticationError, AuthorizationError, BadRequestError, NotFoundError } from './utils/errors';
 import { createBootstrapToken, verifyBootstrapToken } from './utils/oauth-security';
 
+/**
+ * The body of a route that checks its own fields, one by one. Hono 5 reads a body as unknown; these
+ * routes were written for the any of hono 4 and keep it until each one gets a schema.
+ */
+type UncheckedBody = any;
+
+/** The body of an email template, as the template service takes it. */
+type TemplateBody = Parameters<EmailTemplateService['createOrUpdateTemplate']>[2];
+
 async function parseJsonBody(c: any): Promise<any> {
   try {
     return await c.req.json();
@@ -470,7 +479,7 @@ app.delete('/api/admin/projects/:id', adminAuthMiddleware, requireRole('super_ad
 // Configure OAuth provider
 app.post('/api/admin/projects/:id/oauth', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const projectId = c.req.param('id');
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
 
   const provider = await oauthService.configureProvider(c.env, {
     ...body,
@@ -529,7 +538,7 @@ app.get('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), asy
 
 // Create admin user
 app.post('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), requireBrowserSession, async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
 
   // Somebody who can come in with Google needs no password, and gets none while passwords are off.
   const password = isPasswordLoginAllowed(c.env) ? body.password : undefined;
@@ -575,7 +584,7 @@ app.put('/api/admin/users/:id', adminAuthMiddleware, requireRole('super_admin'),
 app.post('/api/admin/users/:id/change-password', adminAuthMiddleware, requireBrowserSession, async (c) => {
   assertPasswordLogin(c.env);
   const id = c.req.param('id');
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
   const currentAdmin = c.get('admin');
 
   // Ensure user can only change their own password unless they are super_admin
@@ -676,7 +685,7 @@ app.get('/api/admin/projects/:projectId/users', adminAuthMiddleware, requireRole
 // Create user in project
 app.post('/api/admin/projects/:projectId/users', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
 
   const project = await projectService.getProject(c.env, projectId);
   if (!project) {
@@ -701,7 +710,7 @@ app.post('/api/admin/projects/:projectId/users', adminAuthMiddleware, requireRol
 app.put('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
 
   const project = await projectService.getProject(c.env, projectId);
   if (!project) {
@@ -772,7 +781,7 @@ app.get('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, req
 app.patch('/api/admin/projects/:projectId/users/:userId/status', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
   const status = body?.status;
   const reason = typeof body?.reason === 'string' ? body.reason : undefined;
 
@@ -978,7 +987,7 @@ app.get('/api/admin/settings', adminAuthMiddleware, requireRole('super_admin', '
 });
 
 app.put('/api/admin/settings', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
   const settingsService = new SystemSettingsService(c.env.DB);
 
   for (const [key, value] of Object.entries(body)) {
@@ -1000,7 +1009,7 @@ app.get('/api/admin/email-providers', adminAuthMiddleware, requireRole('super_ad
 });
 
 app.post('/api/admin/email-providers', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
   const providerService = new EmailProviderService(c.env.DB);
 
   // Basic validation - should use Zod
@@ -1014,7 +1023,7 @@ app.post('/api/admin/email-providers', adminAuthMiddleware, requireRole('super_a
 
 app.put('/api/admin/email-providers/:id', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const id = c.req.param('id');
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
   const providerService = new EmailProviderService(c.env.DB);
 
   const stored = await providerService.getProvider(id);
@@ -1052,7 +1061,7 @@ app.get('/api/admin/projects/:projectId/email-templates', adminAuthMiddleware, r
 
 app.put('/api/admin/email-templates/:type', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const type = c.req.param('type') as any;
-  const body = await c.req.json();
+  const body = await c.req.json<TemplateBody>();
   const templateService = new EmailTemplateService(c.env.DB);
 
   const template = await templateService.createOrUpdateTemplate(null, type, body);
@@ -1062,7 +1071,7 @@ app.put('/api/admin/email-templates/:type', adminAuthMiddleware, requireRole('su
 app.put('/api/admin/projects/:projectId/email-templates/:type', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const type = c.req.param('type') as any;
-  const body = await c.req.json();
+  const body = await c.req.json<TemplateBody>();
   const templateService = new EmailTemplateService(c.env.DB);
 
   const template = await templateService.createOrUpdateTemplate(projectId, type, body);
@@ -1675,7 +1684,7 @@ app.post('/api/auth/:projectId/refresh', async (c) => {  const projectId = c.req
 
 // Logout
 app.post('/api/auth/:projectId/logout', async (c) => {
-  const body = await c.req.json();
+  const body = await c.req.json<UncheckedBody>();
 
   await authService.logout(c.env, body.refreshToken);
 
