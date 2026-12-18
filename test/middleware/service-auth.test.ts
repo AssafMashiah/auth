@@ -71,6 +71,17 @@ describe('service auth middleware', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it('refuses a call whose path names no project', async () => {
+    const next = vi.fn();
+    const context = createContext({
+      header: `Bearer ${TOKEN}`,
+      env: envWith(JSON.stringify({ undefined: TOKEN })),
+    });
+
+    await expect(serviceAuthMiddleware(context, next)).rejects.toMatchObject({ statusCode: 401 });
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it('refuses the token of another project without saying whose token it was', async () => {
     const next = vi.fn();
     const context = createContext({

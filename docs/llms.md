@@ -29,6 +29,10 @@ secret settings of an email provider read `********`. Sending `********` back in
 | `POST /api/admin/cli/approve` | Browser session only. Approve a CLI sign-in and get a one-time code |
 | `POST /api/admin/cli/token` | No credential. Trade `code` and `verifier` for a token, within five minutes |
 
+## MCP
+
+Agents can use the service through MCP at `/mcp`, with the same API token. See [MCP.md](MCP.md).
+
 ## Endpoints
 
 ----------------------------------------

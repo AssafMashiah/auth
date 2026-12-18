@@ -147,64 +147,229 @@ their project offers today.
 
 ## Phase 3: CLI
 
-Status: doing. Built and tested against a local copy of the service on
-2026-12-17. On the dev Worker since 2026-12-18, where a Google sign-in through
-`authctl login` is still to be tried. Production does not have it yet. Usage
-is in [cli/README.md](../cli/README.md).
+Status: doing. The first version is built: sign-in and the named commands. It is
+on the dev Worker since 2026-12-18, where a Google sign-in through
+`authctl login` is still to be tried. Production does not have it yet. Usage is
+in [cli/README.md](../cli/README.md), and "Order of work" below says what is
+left.
 
-Decided while building:
+`authctl` should feel like the Auth0 CLI and the PostHog wizard: one command
+gets a person from nothing to working sign-in, every command asks for what is
+missing, and an agent can run the same commands without any question. Both tools
+were read on 2026-12-17.
 
-- The browser hands the CLI a one-time code, and the code works only with a
-  secret that stays inside the running command. The code lasts five minutes,
-  works once, and is stored as a hash in the new table `admin_cli_codes`.
-- `--no-browser` covers a machine without a browser: open the address on any
-  device and paste the code.
-- `tokens create` uses the same approval, so a token for an agent always has an
-  admin behind it.
-- A token that may write, and is not limited to a project, can now end other
-  tokens. Before, only a browser session could. The admin has no page for
-  tokens, so a lost one had no easy way to be stopped.
-- A new default email provider now takes over from the one before. Before, both
-  stayed marked as the default and the old one kept sending.
-- `admins` only lists. Adding, changing and removing an admin, and showing a JWT
-  secret, still need a signed-in browser, as phase 1 decided.
-- The commands run from source on Node 24, with no build and no dependencies.
+### What we take from each
 
-One package in `cli/`, with a binary called `authctl`. It is TypeScript on Node
-24 with its own `package.json`, so the Worker bundle stays unchanged. Arguments
-are parsed with Node's built-in `util.parseArgs`.
+| From | What they do | What `authctl` does |
+| --- | --- | --- |
+| Auth0 | `auth0 login` shows a code that you approve in the browser | `authctl login`, approved in the admin manager |
+| Auth0 | A command without flags asks, with pickers | The same, for every command |
+| Auth0 | `auth0 quickstarts setup` detects the project, creates the app and writes its config | `authctl setup` |
+| Auth0 | `auth0 test login` and `auth0 logs tail` | `authctl test login` and `authctl logs tail` |
+| Auth0 | `auth0 api` calls any route | `authctl api` |
+| Auth0 | `auth0 tenants use` and `--tenant` | `authctl use` and `--env` |
+| Both | They notice an agent, then print JSON and never ask | The same |
+| PostHog | `npx ... wizard` needs no install and works on your code | `npx authctl setup`, which passes the code work to the agent you already have |
+| PostHog | `hog api` runs the tools of their MCP server | `authctl api` runs the tools of ours |
+| PostHog | `hog mcp add` and `hog skills add` | `authctl mcp add` and `authctl skill add` |
+| PostHog | `posthog.json` in the project, the token in the keychain | `auth.json` in the project, the token in the keychain |
+| PostHog | Its own exit code when a person has to act | Exit code 3 |
 
-| Command group | Covers |
-| --- | --- |
-| `login`, `logout`, `whoami`, `tokens` | Sign in through the browser with Google, then create, list and revoke tokens |
-| `projects` | `list`, `get`, `create`, `update`, `delete` |
-| `users` | `list`, `get`, `create`, `update`, `suspend`, `restore`, `delete`, `reset-password`, `resend-verification`, `import` |
-| `providers` | `list`, `set`, `enable`, `disable`, `remove` for Google, GitHub, Microsoft, Apple and custom |
-| `templates` | `list`, `get`, `set`, `reset`, for one project or the system default |
-| `email` | `list`, `set`, `remove` for email providers |
-| `admins`, `settings`, `audit` | The remaining admin routes |
-| `projects describe` | What another app needs: base URL, project id, enabled providers, redirect URLs, and what is still missing |
+One thing we leave out: the PostHog wizard runs its own paid AI agent that
+edits your code. `authctl` does the parts that are certain and gives the rest to
+Claude Code, Codex or Cursor with a ready prompt. That costs nothing to run and
+sends no source code to this service.
 
-An example of adding Google to a project:
+### How it feels
 
-```bash
-authctl providers set google --project my_app \
-  --client-id "$GOOGLE_CLIENT_ID" --client-secret-stdin < google-secret.txt
+The first run, inside another app:
+
+```text
+$ npx authctl setup
+
+  Not signed in. Open https://auth.buildingis.art/admin/connect
+  and check that it shows this code:  WDJB-MJHT
+
+  ✔ Signed in as Assaf
+  ✔ Found Next.js in ./package.json
+
+  ? Which project is this app?
+  ❯ Create a new project
+    Journal
+    Calisthenics Care
+
+  ? Project name            my-app
+  ? Where does it run?      https://my-app.com
+  ? How do people sign in?  ◉ Email and password  ◉ Google  ○ Apple
+
+  Google needs a client that only you can create.
+  1. Open https://console.cloud.google.com/auth/clients
+  2. Add this redirect URL:  https://my-app.com/auth/callback
+  ? Client id      ...
+  ? Client secret  ▪▪▪▪▪▪▪▪
+
+  This will
+    + create project my-app
+    + switch on Google
+    + write auth.json, and 2 lines in .env.local
+    + add the auth server to .mcp.json
+  ? Continue?  Yes
+
+  ✔ Done
+
+  ? Let Claude Code add the sign-in pages now?
+  ❯ Yes, start it here
+    Copy the prompt
+    No, I will write the code
 ```
 
-- Every command works with flags alone, so a person or an agent can run it
-  remotely. `AUTHCTL_TOKEN` and `AUTHCTL_URL` replace `login` on a machine with
-  no one at the keyboard.
-- `login` opens the browser. You sign in with Google and approve, and the CLI
-  receives a token through a one-time code. It never sees a password.
-- `--json` prints raw data. The default is a readable table.
-- `templates set` reads the HTML from a file with `--html body.html`.
-- User passwords and client secrets come from a prompt or stdin, never from an
-  argument, so they stay out of shell history.
-- `--dry-run` prints the change without sending it. Deletes ask first unless
-  `--yes` is given.
-- `--env` picks a named target, each with its own token.
-- Exit codes are 0 for success, 1 for an API error and 2 for wrong usage.
+A command without its flags asks for them:
+
+```text
+$ authctl users suspend
+  ? Which user?  (type to search)  anna@example.com
+  ? Suspend anna@example.com? Their sessions end now.  Yes
+  ✔ Suspended
+```
+
+The same command, run by an agent or a script:
+
+```text
+$ authctl users suspend anna@example.com --yes
+{"id":"usr_1","email":"anna@example.com","status":"suspended"}
+```
+
+### Commands
+
+| Group | Commands |
+| --- | --- |
+| Start | `setup`, `login`, `logout`, `whoami`, `use`, `open`, `doctor` |
+| `projects` | `list`, `show`, `create`, `update`, `delete`, `describe` |
+| `users` | `list`, `show`, `create`, `update`, `suspend`, `restore`, `delete`, `reset-password`, `resend-verification`, `import` |
+| `providers` | `list`, `set`, `enable`, `disable`, `remove` |
+| `templates` | `list`, `show`, `set`, `reset` |
+| `email` | `list`, `set`, `remove` |
+| `logs` | `list`, `tail` |
+| `test` | `login`, `email` |
+| `api` | `list`, `search`, `show`, `call` |
+| Agents | `mcp add`, `mcp remove`, `skill add`, `commands` |
+| Rest | `settings`, `tokens list`, `admins list`, `completion`, `upgrade` |
+
+- `describe` prints what another app needs and what is still missing. It is the
+  `get_integration_guide` tool of the MCP server.
+- `doctor` checks the sign-in of the CLI, the project, its redirect URLs, the
+  allowed web origins and the email provider, and says how to fix each problem.
+- `open` opens the page of the project in the admin manager.
+- Creating tokens and managing admins stay in the browser, as decided in
+  phase 1.
+
+### New features reach it without an update
+
+`authctl api` reads its list from the MCP server at `/mcp` every time. A tool
+that is deployed there works at once in every installed copy:
+
+```bash
+authctl api search provider
+authctl api call set_oauth_provider --json '{"projectId":"my_app"}'
+```
+
+The named commands, such as `users suspend`, are a friendlier layer and need a
+new version of the CLI. The CLI says when one is out.
+
+### Rules for every command
+
+- It asks only when a person is at the terminal. With `--no-input`, in CI, or
+  when an agent runs it, a missing value is an error that names the flag.
+- An agent is recognised by its environment variables. `--agent` and
+  `AUTHCTL_AGENT=0` overrule that.
+- `--json` prints data on standard output. Messages go to standard error, so a
+  pipe stays clean.
+- Every change shows what it will do first. `--dry-run` stops there. Deletes
+  need a yes, or `--yes`.
+- Passwords and client secrets come from a hidden prompt or from standard
+  input. An argument would end up in the shell history.
+- Exit codes: 0 worked, 1 the service refused, 2 wrong usage, 3 a person has to
+  act, such as signing in.
+- An error says what to run next, for example `Run: authctl login`.
+
+### Signing in
+
+1. `authctl login` asks the service for a short code and opens
+   `/admin/connect`. On a machine without a browser it prints the address.
+2. You sign in with Google as always. The page shows the code, the name of the
+   machine, and the access you are about to give: read only or read and write,
+   one project or all, and for how long.
+3. You approve, and the CLI receives an ordinary API token. It is listed on the
+   **API tokens** page and can be revoked there.
+
+The code lives for ten minutes and works once, and only its hash is stored. The
+page tells you to approve only a code that you see in your own terminal, because
+this kind of sign-in can be abused by sending somebody else a code.
+
+`AUTHCTL_TOKEN` and `AUTHCTL_URL` replace all of this in CI.
+
+| What is stored | Where |
+| --- | --- |
+| The token | The macOS keychain. Elsewhere, a file that only you can read |
+| Which service and project | `auth.json` in the app. No secret, so it is committed |
+| Named targets, such as production and dev | `~/.config/authctl/config.json` |
+
+### What the service still needs
+
+| Gap | Change |
+| --- | --- |
+| A terminal cannot get a token. Only a signed-in browser can create one | One table for waiting sign-ins, routes to start, approve and collect, and the page `/admin/connect` |
+| `audit-logs` takes a limit and no starting point, so `logs tail` would read the same rows again | An optional `since` on that route |
+| A new web address needs a deploy, because `CLIENT_ORIGINS` is a Worker variable. `setup` could not finish | Phase 4 comes before `setup` |
+| Only a super admin can change a provider | Nothing. `setup` says so before it starts |
+
+### Order of work
+
+| Step | Contents | Status |
+| --- | --- | --- |
+| 3.1 | Sign-in from a terminal: table, routes, page, `login`, `logout`, `whoami` | doing: built, Google sign-in on dev to be tried |
+| 3.2 | `authctl api`, output, prompts, agent mode, exit codes | doing: `--json`, `--dry-run`, hidden prompts and exit codes 0 to 2 are built |
+| 3.3 | Named commands for projects, users, providers, templates, email, logs | doing: all built, with the differences below |
+| 3.4 | Phase 4 for web origins | todo |
+| 3.5 | `setup`, `describe`, `doctor`, `mcp add`, `skill add` | doing: `projects describe` is built |
+| 3.6 | `test login`, `test email`, `logs tail`, `completion`, `upgrade` | todo |
+
+After 3.2 an agent can already do everything from the command line. After 3.5 a
+new app gets sign-in with one command.
+
+### Where the first version differs
+
+The first version was written before this design was merged. Each line is either
+changed to match the design or kept on purpose, see question 10.
+
+| Design | Built |
+| --- | --- |
+| A short code that you compare, approved at `/admin/connect` | The browser hands a one-time code to the running command, approved at `/admin/cli`. The code works only with a secret that stays in the command, lasts five minutes and is stored as a hash in `admin_cli_codes` |
+| The token in the macOS keychain | A file that only you can read, on every system |
+| A missing flag is asked for, with pickers | Only secrets and confirmations are asked for. Any other missing flag is an error that names it |
+| `show`, `use` and `logs list` | `get`, `envs use` and `audit` |
+| `auth.json` in the app names the project | `--project` on each command |
+| Creating a token stays in the browser | `tokens create` opens the same approval page, so an admin still approves each token |
+| Revoking another token needs a browser | A token that may write, and is not limited to a project, can end other tokens. The **API tokens** page now covers a lost token, see question 11 |
+| `@clack/prompts` for questions | No dependencies, and it runs from source on Node 24 with no build |
+
+A new default email provider also takes over from the one before. Earlier, both
+stayed marked as the default and the old one kept sending.
+
+### How it is built
+
+- A package of its own in `cli/`, in TypeScript on Node 24, so the Worker
+  bundle stays as it is.
+- Arguments are parsed with `util.parseArgs` from Node. Prompts use
+  `@clack/prompts`, which has the pickers, hidden input and progress lines shown
+  above. It is the only new dependency so far.
+- `setup` recognises Next.js, React with Vite, Expo, Hono and plain Node first.
+  It asks when it recognises nothing.
+- `setup` can run again at any time. It finds what exists and changes only what
+  is missing.
+- `test login` for Google listens on a fixed local address. That address has to
+  be registered at Google and in the project, so the command checks this and
+  asks before it adds it to a project.
 
 ## Phase 4: settings that need a deploy
 
@@ -233,8 +398,8 @@ Status: todo
 - It points app code at the public routes in `docs/llms.md` and carries no
   internals of this service.
 
-An MCP server can be added later on top of the same API client. The skill covers
-agents that can run a command, so MCP matters only for ones that cannot.
+The MCP server exists since 2026-12-17: see [MCP.md](MCP.md). The skill teaches
+the order of the work, and an agent may use the CLI or the MCP server to do it.
 
 ## Keeping production working
 
@@ -254,8 +419,11 @@ Each phase follows the test-first workflow in `CLAUDE.md`.
   scope, a disabled owner and a project mismatch.
 - Phase 2: tests for an unknown, disabled and unverified Google account, a
   reused state, a changed email, and passwords switched off.
-- Phase 3: command tests that run the real routes over a local database, then
-  one run against `wrangler dev` with a real browser.
+- Phase 3: client and command tests against a mocked `fetch`, then one run
+  against `wrangler dev` with a local database. For sign-in: an expired, reused,
+  refused and guessed code, and an approval without a browser session. For
+  `setup`: a run in an empty app of each kind, and a second run that changes
+  nothing.
 - Phase 4: tests that a variable alone, a row alone and both together work.
 - Phase 5: a trial on an empty project, asking Claude to add Google sign-in with
   only the skill installed.
@@ -264,20 +432,33 @@ The CLI tests are in `test/cli/`. `npm run type-check` covers `src/` and `cli/`.
 
 ## Follow-up questions
 
-1. Does the skill replace the MCP server, or do you want both? This plan
-   builds the skill and leaves MCP for later.
-2. Does "create more templates" mean changing the nine existing types for each
+1. Does "create more templates" mean changing the nine existing types for each
    project, as planned here, or adding your own types? New types need a
    database change and a route that sends them.
-3. Should an agent get a token for one project only, or one that can also
+2. Should an agent get a token for one project only, or one that can also
    create projects?
-4. Does any app or script read `jwtSecret` from the admin API today? It stops
+3. Does any app or script read `jwtSecret` from the admin API today? It stops
    getting it when phase 1 is deployed.
-5. Does anyone else hold a `viewer` or `admin` account? If so, plan a rotation
+4. Does anyone else hold a `viewer` or `admin` account? If so, plan a rotation
    of the project JWT secrets after phase 1. It signs everyone out.
-6. Which Google account, or Google Workspace domain, should admins use? Does
+5. Which Google account, or Google Workspace domain, should admins use? Does
    its email match your current admin account?
-7. Is `authctl` the right name, and should the CLI stay private to this repo or
-   be published to npm?
+6. May `authctl` be published to npm? `npx authctl setup` needs that, and the
+   name was free on 2026-12-17. The package holds no secret, and this repository
+   is public already.
+7. Which kinds of app do you start most often? The first five for `setup` are a
+   guess.
+8. Should `setup` start Claude Code by itself when you say yes, or only copy the
+   prompt?
+9. How long should a sign-in from the terminal last? This plan uses 90 days,
+   the same as any other token.
+10. Should the sign-in change to the short code you compare, or stay as built?
+    The built one cannot be abused by sending somebody else a code. The short
+    code is easier on a machine without a browser.
+11. Should a token be able to end other tokens, or should that go back to the
+    browser only?
+
+Answered on 2026-12-17: the MCP server and the CLI both stay, and the CLI
+follows the experience of Auth0 and PostHog.
 
 <!-- markdownlint-configure-file {"MD013": {"tables": false}} -->

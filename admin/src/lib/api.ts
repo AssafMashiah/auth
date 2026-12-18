@@ -1,4 +1,5 @@
 // API client for auth service
+import type { ApiToken, NewApiToken } from './api-tokens';
 
 const API_BASE = '/api';
 
@@ -95,6 +96,24 @@ class ApiClient {
       // Ignore errors during logout (session may already be invalid)
       console.log('Logout request failed, clearing session anyway');
     }
+  }
+
+  // API tokens
+  async getApiTokens() {
+    return this.request<ApiToken[]>('/admin/tokens');
+  }
+
+  async createApiToken(data: NewApiToken) {
+    return this.request<ApiToken & { token: string }>('/admin/tokens', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async revokeApiToken(id: string) {
+    return this.request<void>(`/admin/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   }
 
   // Projects
