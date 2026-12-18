@@ -92,12 +92,21 @@ type UncheckedBody = any;
 /** The body of an email template, as the template service takes it. */
 type TemplateBody = Parameters<EmailTemplateService['createOrUpdateTemplate']>[2];
 
-async function parseJsonBody(c: any): Promise<any> {
+/**
+ * The body of a request, which every route takes as one JSON object. Text that is no JSON, and JSON
+ * that is no object (null, a string, a number, an array), is the client's mistake: it gets a 400.
+ */
+async function parseJsonBody<T = UncheckedBody>(c: { req: { json(): Promise<unknown> } }): Promise<T> {
+  let body: unknown;
   try {
-    return await c.req.json();
+    body = await c.req.json();
   } catch {
     throw new BadRequestError('Invalid JSON body');
   }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new BadRequestError('Request body must be a JSON object');
+  }
+  return body as T;
 }
 
 function cookieValue(request: Request, name: string): string | undefined {
@@ -403,7 +412,7 @@ app.get('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin', '
 
 // Create project
 app.post('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
-  const body = await c.req.json();
+  const body = await parseJsonBody(c);
   const data = validate(createProjectSchema, body);
   const admin = c.get('admin');
 
@@ -479,7 +488,7 @@ app.delete('/api/admin/projects/:id', adminAuthMiddleware, requireRole('super_ad
 // Configure OAuth provider
 app.post('/api/admin/projects/:id/oauth', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const projectId = c.req.param('id');
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
 
   const provider = await oauthService.configureProvider(c.env, {
     ...body,
@@ -538,7 +547,7 @@ app.get('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), asy
 
 // Create admin user
 app.post('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), requireBrowserSession, async (c) => {
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
 
   // Somebody who can come in with Google needs no password, and gets none while passwords are off.
   const password = isPasswordLoginAllowed(c.env) ? body.password : undefined;
@@ -584,7 +593,7 @@ app.put('/api/admin/users/:id', adminAuthMiddleware, requireRole('super_admin'),
 app.post('/api/admin/users/:id/change-password', adminAuthMiddleware, requireBrowserSession, async (c) => {
   assertPasswordLogin(c.env);
   const id = c.req.param('id');
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
   const currentAdmin = c.get('admin');
 
   // Ensure user can only change their own password unless they are super_admin
@@ -685,7 +694,7 @@ app.get('/api/admin/projects/:projectId/users', adminAuthMiddleware, requireRole
 // Create user in project
 app.post('/api/admin/projects/:projectId/users', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
 
   const project = await projectService.getProject(c.env, projectId);
   if (!project) {
@@ -710,7 +719,7 @@ app.post('/api/admin/projects/:projectId/users', adminAuthMiddleware, requireRol
 app.put('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
 
   const project = await projectService.getProject(c.env, projectId);
   if (!project) {
@@ -781,7 +790,7 @@ app.get('/api/admin/projects/:projectId/users/:userId', adminAuthMiddleware, req
 app.patch('/api/admin/projects/:projectId/users/:userId/status', adminAuthMiddleware, requireRole('super_admin', 'admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const userId = c.req.param('userId');
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
   const status = body?.status;
   const reason = typeof body?.reason === 'string' ? body.reason : undefined;
 
@@ -871,7 +880,7 @@ app.post('/api/admin/projects/:projectId/users/:userId/resend-verification', adm
 
 // Validate Supabase credentials
 app.post('/api/admin/projects/:projectId/import-supabase/validate', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
-  const body = await c.req.json();
+  const body = await parseJsonBody(c);
   const data = validate(validateSupabaseCredentialsSchema, body);
 
   const result = await supabaseImportService.validateSupabaseCredentials(
@@ -888,7 +897,7 @@ app.post('/api/admin/projects/:projectId/import-supabase/validate', adminAuthMid
 
 // Get import preview
 app.post('/api/admin/projects/:projectId/import-supabase/preview', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
-  const body = await c.req.json();
+  const body = await parseJsonBody(c);
   const data = validate(getImportPreviewSchema, body);
 
   const preview = await supabaseImportService.getImportPreview(
@@ -906,7 +915,7 @@ app.post('/api/admin/projects/:projectId/import-supabase/preview', adminAuthMidd
 // Import from Supabase
 app.post('/api/admin/projects/:projectId/import-supabase', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const projectId = c.req.param('projectId');
-  const body = await c.req.json();
+  const body = await parseJsonBody(c);
   const data = validate(importFromSupabaseSchema, body);
 
   // Get project
@@ -987,7 +996,7 @@ app.get('/api/admin/settings', adminAuthMiddleware, requireRole('super_admin', '
 });
 
 app.put('/api/admin/settings', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
   const settingsService = new SystemSettingsService(c.env.DB);
 
   for (const [key, value] of Object.entries(body)) {
@@ -1009,7 +1018,7 @@ app.get('/api/admin/email-providers', adminAuthMiddleware, requireRole('super_ad
 });
 
 app.post('/api/admin/email-providers', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
   const providerService = new EmailProviderService(c.env.DB);
 
   // Basic validation - should use Zod
@@ -1023,7 +1032,7 @@ app.post('/api/admin/email-providers', adminAuthMiddleware, requireRole('super_a
 
 app.put('/api/admin/email-providers/:id', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const id = c.req.param('id');
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
   const providerService = new EmailProviderService(c.env.DB);
 
   const stored = await providerService.getProvider(id);
@@ -1061,7 +1070,7 @@ app.get('/api/admin/projects/:projectId/email-templates', adminAuthMiddleware, r
 
 app.put('/api/admin/email-templates/:type', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const type = c.req.param('type') as any;
-  const body = await c.req.json<TemplateBody>();
+  const body = await parseJsonBody<TemplateBody>(c);
   const templateService = new EmailTemplateService(c.env.DB);
 
   const template = await templateService.createOrUpdateTemplate(null, type, body);
@@ -1071,7 +1080,7 @@ app.put('/api/admin/email-templates/:type', adminAuthMiddleware, requireRole('su
 app.put('/api/admin/projects/:projectId/email-templates/:type', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
   const projectId = c.req.param('projectId');
   const type = c.req.param('type') as any;
-  const body = await c.req.json<TemplateBody>();
+  const body = await parseJsonBody<TemplateBody>(c);
   const templateService = new EmailTemplateService(c.env.DB);
 
   const template = await templateService.createOrUpdateTemplate(projectId, type, body);
@@ -1684,7 +1693,7 @@ app.post('/api/auth/:projectId/refresh', async (c) => {  const projectId = c.req
 
 // Logout
 app.post('/api/auth/:projectId/logout', async (c) => {
-  const body = await c.req.json<UncheckedBody>();
+  const body = await parseJsonBody(c);
 
   await authService.logout(c.env, body.refreshToken);
 
