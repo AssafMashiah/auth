@@ -15,7 +15,8 @@
     "db:migrate:local": "wrangler d1 migrations apply auth-db --local",
     "db:create": "wrangler d1 create auth-db",
     "test": "vitest",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit && tsc -p cli",
+    "authctl": "node cli/src/main.ts"
   },
   "overrides": {
     "@esbuild-kit/core-utils": {

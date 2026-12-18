@@ -1,0 +1,13 @@
+{
+  "name": "authctl",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Command line for the Auth service",
+  "type": "module",
+  "bin": {
+    "authctl": "src/main.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

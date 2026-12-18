@@ -13,6 +13,7 @@ import { authService } from './services/auth-service';
 import { adminAuthService } from './services/admin-auth-service';
 import { adminBootstrapService } from './services/admin-bootstrap-service';
 import { adminApiTokenService } from './services/admin-api-token-service';
+import { adminCliLoginService } from './services/admin-cli-login-service';
 import {
   adminGoogleService,
   GOOGLE_LOGIN_COOKIE,
@@ -62,6 +63,8 @@ import {
   getImportPreviewSchema,
   forgotPasswordSchema,
   completeAdminBootstrapSchema,
+  approveCliSchema,
+  redeemCliCodeSchema,
   resetPasswordSchema,
   setPasswordSchema,
   changeEmailSchema,
@@ -347,6 +350,21 @@ app.post('/api/admin/tokens', adminAuthMiddleware, requireBrowserSession, async 
   return c.json({ success: true, data: token, message: 'Save this token now. It will not be shown again.' }, 201);
 });
 
+// An admin approves the CLI in the browser. The answer is a code and not the token, because it travels through
+// the address bar.
+app.post('/api/admin/cli/approve', adminAuthMiddleware, requireBrowserSession, async (c) => {
+  const data = validate(approveCliSchema, await parseJsonBody(c));
+  c.header('Cache-Control', 'no-store');
+  return c.json({ success: true, data: await adminCliLoginService.approve(c.env, c.get('admin'), data) }, 201);
+});
+
+// The CLI trades the code for its token. The code and the secret of the CLI are the credential.
+app.post('/api/admin/cli/token', async (c) => {
+  const { code, verifier } = validate(redeemCliCodeSchema, await parseJsonBody(c));
+  c.header('Cache-Control', 'no-store');
+  return c.json({ success: true, data: await adminCliLoginService.redeem(c.env, code, verifier) }, 201);
+});
+
 // End the token this call was made with
 app.delete('/api/admin/tokens/current', adminAuthMiddleware, async (c) => {
   const token = c.get('apiToken');
@@ -355,8 +373,9 @@ app.delete('/api/admin/tokens/current', adminAuthMiddleware, async (c) => {
   return c.json({ success: true, message: 'Token revoked' });
 });
 
-// End any of your tokens, or anybody's for a super admin
-app.delete('/api/admin/tokens/:id', adminAuthMiddleware, requireBrowserSession, async (c) => {
+// End any of your tokens, or anybody's for a super admin. A token that may write can do this too: ending a
+// token gives nobody more access, and a lost one has to be easy to stop.
+app.delete('/api/admin/tokens/:id', adminAuthMiddleware, async (c) => {
   const admin = c.get('admin');
   const ownerId = admin.role === 'super_admin' ? undefined : admin.id;
   await adminApiTokenService.revoke(c.env, c.req.param('id'), admin.id, ownerId);

@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-route
 import { api } from './lib/api';
 import { may } from "./lib/session";
 import type { Theme } from './lib/shell';
+import { pendingCliLogin } from './lib/cli-login';
 
 import { FeedbackProvider } from './components/feedback';
 import Shell from './components/Shell';
@@ -10,6 +11,7 @@ import Shell from './components/Shell';
 // Pages
 import Login from './pages/Login';
 import BootstrapSetup from './pages/BootstrapSetup';
+import CliLogin from './pages/CliLogin';
 import Projects from './pages/Projects';
 import ProjectDetail from './pages/ProjectDetail';
 import AdminUsers from './pages/AdminUsers';
@@ -98,11 +100,12 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/setup" element={<BootstrapSetup />} />
+      <Route path="/cli" element={<CliLogin />} />
       <Route
         path="/login"
         element={
           isAuthenticated ? (
-            <Navigate to="/dashboard" replace />
+            <Navigate to={pendingCliLogin() ?? '/dashboard'} replace />
           ) : (
             <Login onLogin={() => setIsAuthenticated(true)} />
           )

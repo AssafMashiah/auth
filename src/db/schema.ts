@@ -298,6 +298,18 @@ export const adminApiTokens = sqliteTable('admin_api_tokens', {
   adminUserIdx: index('idx_admin_api_tokens_admin').on(table.adminUserId),
 }));
 
+// One-time codes that sign the CLI in: what an admin approved, until the CLI trades it for a token.
+export const adminCliCodes = sqliteTable('admin_cli_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  adminUserId: text('admin_user_id').notNull().references(() => adminUsers.id, { onDelete: 'cascade' }),
+  challenge: text('challenge').notNull(),
+  name: text('name').notNull(),
+  scope: text('scope', { enum: ['read', 'write'] }).notNull(),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  expiresInDays: integer('expires_in_days').notNull(),
+  expiresAt: text('expires_at').notNull(),
+});
+
 // ============================================================
 // PASSWORD RESET TOKENS
 // ============================================================

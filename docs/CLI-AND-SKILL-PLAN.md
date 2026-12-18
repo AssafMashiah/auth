@@ -147,7 +147,28 @@ their project offers today.
 
 ## Phase 3: CLI
 
-Status: todo
+Status: doing. Built and tested against a local copy of the service on
+2026-12-17. On the dev Worker since 2026-12-18, where a Google sign-in through
+`authctl login` is still to be tried. Production does not have it yet. Usage
+is in [cli/README.md](../cli/README.md).
+
+Decided while building:
+
+- The browser hands the CLI a one-time code, and the code works only with a
+  secret that stays inside the running command. The code lasts five minutes,
+  works once, and is stored as a hash in the new table `admin_cli_codes`.
+- `--no-browser` covers a machine without a browser: open the address on any
+  device and paste the code.
+- `tokens create` uses the same approval, so a token for an agent always has an
+  admin behind it.
+- A token that may write, and is not limited to a project, can now end other
+  tokens. Before, only a browser session could. The admin has no page for
+  tokens, so a lost one had no easy way to be stopped.
+- A new default email provider now takes over from the one before. Before, both
+  stayed marked as the default and the old one kept sending.
+- `admins` only lists. Adding, changing and removing an admin, and showing a JWT
+  secret, still need a signed-in browser, as phase 1 decided.
+- The commands run from source on Node 24, with no build and no dependencies.
 
 One package in `cli/`, with a binary called `authctl`. It is TypeScript on Node
 24 with its own `package.json`, so the Worker bundle stays unchanged. Arguments
@@ -233,14 +254,13 @@ Each phase follows the test-first workflow in `CLAUDE.md`.
   scope, a disabled owner and a project mismatch.
 - Phase 2: tests for an unknown, disabled and unverified Google account, a
   reused state, a changed email, and passwords switched off.
-- Phase 3: client and command tests against a mocked `fetch`, then one run
-  against `wrangler dev` with a local database.
+- Phase 3: command tests that run the real routes over a local database, then
+  one run against `wrangler dev` with a real browser.
 - Phase 4: tests that a variable alone, a row alone and both together work.
 - Phase 5: a trial on an empty project, asking Claude to add Google sign-in with
   only the skill installed.
 
-`vitest.config.ts` only picks up `test/**` and `tsconfig.json` only checks
-`src/**`, so both need to cover `cli/`.
+The CLI tests are in `test/cli/`. `npm run type-check` covers `src/` and `cli/`.
 
 ## Follow-up questions
 

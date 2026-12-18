@@ -61,6 +61,18 @@ reference is in the admin under **API docs**, with a Postman collection to downl
 Scripts and agents call the admin API with an API token in place of a browser session. A token has a scope, read or write.
 See the top of [docs/llms.md](docs/llms.md).
 
+## Run it from the command line
+
+`authctl` does what the admin does: projects, users, providers, email templates and the rest.
+
+```bash
+npm install -g ./cli
+authctl login --url https://auth.example.com
+authctl projects describe my_app
+```
+
+Every command works with flags alone, so scripts and agents can use it too. See [cli/README.md](cli/README.md).
+
 ## Deploy your own
 
 You need [Node.js](https://nodejs.org/) 24 or later, a Cloudflare account and

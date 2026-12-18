@@ -45,6 +45,45 @@ export const apiEndpoints: APIEndpoint[] = [
   },
   {
     method: 'POST',
+    path: '/api/admin/cli/approve',
+    title: 'Approve the CLI',
+    description: 'Let authctl in, from a signed-in browser. The answer is a one-time code that works for five minutes',
+    category: 'Admin Auth',
+    authentication: 'Admin Session',
+    requestBody: {
+      type: 'application/json',
+      schema: {
+        name: 'string (required)',
+        scope: 'read | write (required)',
+        projectId: 'string',
+        expiresInDays: 'number, 1 to 365. Default 90',
+        challenge: 'string (required). The SHA-256 of the verifier, as base64url',
+      },
+      example: { name: 'authctl on my-laptop', scope: 'write', expiresInDays: 90, challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM' },
+    },
+    responses: [
+      { status: 201, description: 'Approved', example: { success: true, data: { code: 'one_time_code_here' } } },
+    ],
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/cli/token',
+    title: 'Trade a CLI Code',
+    description: 'authctl trades the code and its verifier for an API token. A code works once, and a wrong verifier ends it',
+    category: 'Admin Auth',
+    authentication: 'None',
+    requestBody: {
+      type: 'application/json',
+      schema: { code: 'string (required)', verifier: 'string (required)' },
+      example: { code: 'one_time_code_here', verifier: 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk' },
+    },
+    responses: [
+      { status: 201, description: 'The token', example: { success: true, data: { name: 'authctl on my-laptop', scope: 'write', projectId: null, token: 'aat_your_api_token' } } },
+      { status: 401, description: 'The code is wrong, used or too old', example: { success: false, error: 'The code is not valid or has expired. Sign in again.' } },
+    ],
+  },
+  {
+    method: 'POST',
     path: '/api/admin/login',
     title: 'Admin Login',
     description: 'Authenticate as an admin user and receive a session token',

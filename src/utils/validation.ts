@@ -161,6 +161,13 @@ export const createApiTokenSchema = z.object({
   expiresInDays: z.number().int().min(1).max(365).default(90),
 });
 
+/** Both are 32 random or hashed bytes as base64url, which is 43 characters. */
+const base64url32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'Not a valid value');
+
+export const approveCliSchema = createApiTokenSchema.extend({ challenge: base64url32 });
+
+export const redeemCliCodeSchema = z.object({ code: base64url32, verifier: base64url32 });
+
 // ============================================================
 // RATE LIMIT VALIDATION
 // ============================================================
