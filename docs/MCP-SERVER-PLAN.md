@@ -78,7 +78,9 @@ new route should not reach every agent by accident.
 | API tokens page in the admin manager | done |
 | Deploy to dev | done |
 | Connect a real client to dev | todo |
-| Deploy to production | todo |
+| Deploy to production | done |
+| Tests for the 2026 protocol | done |
+| Connect a real client to production | todo |
 
 Checked on 2026-12-17 in the local Workers runtime: both protocol versions, a
 project from creation to deletion, and Claude Code connecting from another
@@ -95,6 +97,21 @@ tools, none to create or delete a project or manage admins, changed the
 description of the project and changed it back, and was refused another
 project. Each write was in the audit log with the name of the token. A coding
 agent connecting has not been tried there yet.
+
+Later on 2026-12-18 the read-only check ran again on dev with the dependency
+updates, this time with both protocol versions. A client of the 2026 protocol
+found the server through `server/discover` and saw the same 16 tools. The
+automated tests then covered only the older protocol, so tests for the 2026
+one were added: discovery, the same tools as the older protocol, a tool call,
+a writing tool refused to a read token, and a missing or revoked token
+refused. With `/mcp` made to refuse only 2026 requests, those 5 tests fail and
+the rest pass.
+
+The merge of PR 32 reached production on 2026-12-18 as version `f0f0e66a`.
+Checked there without credentials: `/mcp` refuses a missing, wrong or session
+token with a 401 and another web page with a 403, the token routes want an
+admin session, and the admin page serves the same build as dev. A coding agent
+with a production token is the remaining check.
 
 Found on the way and fixed: `POST /api/admin/projects` accepted `siteUrl` and
 `redirectUrls` and did not store them.
