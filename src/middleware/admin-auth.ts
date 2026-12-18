@@ -10,7 +10,7 @@ import { AuthenticationError, AuthorizationError } from '../utils/errors';
  * Admin Authentication Middleware
  * Verifies admin session and attaches admin user to context
  */
-export async function adminAuthMiddleware(c: Context<{ Bindings: Env; Variables: Variables }>, next: Next) {
+export async function adminAuthMiddleware<Path extends string>(c: Context<{ Bindings: Env; Variables: Variables }, Path>, next: Next) {
   // An API token stands on its own: a wrong one is refused, whatever cookies came with it.
   const apiToken = bearerApiToken(c.req.header('Authorization'));
   if (apiToken) return apiTokenAuth(c, next, apiToken);
@@ -119,8 +119,8 @@ function withinProject(
  * For the few actions a token must not do, however strong its owner is: making more credentials,
  * managing admins, and showing a secret.
  */
-export async function requireBrowserSession(
-  c: Context<{ Bindings: Env; Variables: Variables }>,
+export async function requireBrowserSession<Path extends string>(
+  c: Context<{ Bindings: Env; Variables: Variables }, Path>,
   next: Next,
 ) {
   if (c.get('apiToken')) throw new AuthorizationError('This action needs a signed-in admin, not an API token');
@@ -137,7 +137,7 @@ function bearerApiToken(header: string | undefined): string | null {
  * Check admin role middleware
  */
 export function requireRole(...roles: string[]) {
-  return async (c: Context<{ Bindings: Env; Variables: Variables }>, next: Next) => {
+  return async <Path extends string>(c: Context<{ Bindings: Env; Variables: Variables }, Path>, next: Next) => {
     const admin = c.get('admin');
 
     if (!admin) {
