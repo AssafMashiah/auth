@@ -993,7 +993,7 @@ export const apiEndpoints: APIEndpoint[] = [
     method: 'GET',
     path: '/api/auth/:projectId/oauth/:provider',
     title: 'Get OAuth Authorization URL',
-    description: 'Get the OAuth authorization URL for a provider',
+    description: 'Start a sign-in with a provider. The answer sets the cookie oauth_session, and the callback needs it back. An app on another domain calls both from its server.',
     category: 'OAuth',
     authentication: 'None',
     responses: [
@@ -1014,7 +1014,7 @@ export const apiEndpoints: APIEndpoint[] = [
     method: 'GET',
     path: '/api/auth/:projectId/oauth/:provider/callback',
     title: 'OAuth Callback',
-    description: 'Handle OAuth provider callback',
+    description: 'Finish a sign-in with a provider: code, state and redirect_uri in the query, and the cookie oauth_session of the first step',
     category: 'OAuth',
     authentication: 'None',
     responses: [

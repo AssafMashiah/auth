@@ -116,6 +116,17 @@ authctl api call get_integration_guide --data '{"projectId":"my_app"}'
 
 `authctl mcp add` connects the coding agent of a folder to the same tools. See [docs/MCP.md](../docs/MCP.md).
 
+## Teach your coding agent
+
+```bash
+authctl skill add
+```
+
+This copies a skill into `~/.claude/skills`. After it, "add login to this app" is enough in any project: Claude Code sets
+the project up with `authctl`, copies two tested files into the app and writes the pages. `--here` puts the skill into the
+app of this folder, and `--dir PATH` into the skills folder of another agent. Run it again after an update, and
+`authctl skill remove` takes it away.
+
 ## Change a project
 
 ```bash

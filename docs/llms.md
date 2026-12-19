@@ -184,40 +184,39 @@ const response = await fetch('https://your-worker.com/api/admin/projects/PROJECT
 
 ----------------------------------------
 TITLE: Get OAuth Authorization URL
-DESCRIPTION: Start the OAuth flow by fetching the provider's redirect URL.
+DESCRIPTION: Start a sign-in with a provider. Do it on the server of the app: the cookie of the answer belongs to the domain of the service, and a browser drops it for an app on another domain.
 ```typescript
 // GET /api/auth/:projectId/oauth/:provider
-const params = new URLSearchParams({
-  redirect_uri: 'https://your-app.com/callback',
-  state: 'random-secure-string'
-});
+// redirect_uri has to be one of the redirectUrls of the project, to the letter.
+const params = new URLSearchParams({ redirect_uri: 'https://your-app.com/auth/callback' });
 
 const response = await fetch(`https://your-worker.com/api/auth/PROJECT_ID/oauth/google?${params}`);
 const { data } = await response.json();
+// data: { authUrl, state }
 
-// Redirect the user's browser to this URL
-// window.location.href = data.authUrl;
+// Keep both for this browser, in a cookie of the app that scripts cannot read. They work for ten minutes.
+const browserSession = response.headers.getSetCookie().find(line => line.startsWith('oauth_session='))?.split(';')[0];
+// Then redirect the browser to data.authUrl.
 ```
 ----------------------------------------
 
 ----------------------------------------
 TITLE: Handle OAuth Callback
-DESCRIPTION: Exchange the provider's code for access/refresh tokens.
+DESCRIPTION: Exchange the code of the provider for tokens. First check that the state in the address is the one you kept.
 ```typescript
 // GET /api/auth/:projectId/oauth/:provider/callback
 const params = new URLSearchParams({
   code: 'CODE_FROM_PROVIDER',
-  redirect_uri: 'https://your-app.com/callback' // Must match the one used in step 1
+  state: 'STATE_FROM_STEP_1',
+  redirect_uri: 'https://your-app.com/auth/callback' // The same as in step 1
 });
 
-const response = await fetch(`https://your-worker.com/api/auth/PROJECT_ID/oauth/google/callback?${params}`);
+const response = await fetch(`https://your-worker.com/api/auth/PROJECT_ID/oauth/google/callback?${params}`, {
+  headers: { Cookie: browserSession } // oauth_session=... from step 1
+});
 const { data } = await response.json();
 
-// data: {
-//   user: { id, email, ... },
-//   accessToken: "...",
-//   refreshToken: "..."
-// }
+// data: { user: { id, email, ... }, accessToken: "...", refreshToken: "...", accountCreated: true }
 ```
 ----------------------------------------
 

@@ -9,6 +9,7 @@ import { CLIENTS, MCP_TOKEN, jsonObject, mcpEntry, mcpPath, readIfThere, withSer
 import { plain } from '../format.ts';
 import { mayCall, originsOf } from '../problems.ts';
 import { signIn } from './account.ts';
+import { skillPath } from './skill.ts';
 
 /** No project can have this id, because an id has no spaces. */
 const NEW = 'Create a new project';
@@ -104,7 +105,7 @@ ${redirectUrls.map((url) => `       ${plain(url)}`).join('\n')}\n\n`);
 }
 
 const promptFor = (url: string, project: string, { prefix }: Framework) => `Add sign-in to this app with the auth service at ${url}, project ${project}.
-Start with: authctl projects describe ${project} --json
+Use the auth-service skill if you have it. Start with: authctl projects describe ${project} --json
 and: authctl api call get_integration_guide --data '{"projectId":"${project}"}'
 They list the routes to call, their fields and the pages that the emails link to.
 The app reads the address and the project from ${prefix}AUTH_URL and ${prefix}AUTH_PROJECT_ID.
@@ -237,7 +238,10 @@ Give this to your coding agent to have it write the pages:
 ${prompt}
 ${client === 'none' ? '' : `
 The agent can also use the service directly. For that it reads a token from ${MCP_TOKEN}:
-  authctl tokens create --name ${client} --project ${id}`}`);
+  authctl tokens create --name ${client} --project ${id}`}${client === 'claude' && readIfThere(skillPath(io.home)) === undefined ? `
+
+Claude Code does this better with the skill. Install it once:
+  authctl skill add` : ''}`);
   },
 };
 

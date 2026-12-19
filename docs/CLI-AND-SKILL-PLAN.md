@@ -147,11 +147,9 @@ their project offers today.
 
 ## Phase 3: CLI
 
-Status: doing. Sign-in and the named commands are in production since
-2026-12-18. The rest is built and tested on a branch, and waits for a merge:
-`setup`, `doctor`, the `test` commands, `api`, `logs tail` and questions for
-missing values. Usage is in [cli/README.md](../cli/README.md). "Order of work"
-below says what is left.
+Status: done. Live in production since 2026-12-18. `upgrade` waits for npm, see
+question 6, and `test login` was not yet tried with a real provider. Usage is in
+[cli/README.md](../cli/README.md).
 
 `authctl` should feel like the Auth0 CLI and the PostHog wizard: one command
 gets a person from nothing to working sign-in, every command asks for what is
@@ -329,11 +327,11 @@ this kind of sign-in can be abused by sending somebody else a code.
 | Step | Contents | Status |
 | --- | --- | --- |
 | 3.1 | Sign-in from a terminal: table, routes, page, `login`, `logout`, `whoami` | done, in production since 2026-12-18 |
-| 3.2 | `authctl api`, output, prompts, agent mode, exit codes | done, not merged yet |
-| 3.3 | Named commands for projects, users, providers, templates, email, logs | done, in production since 2026-12-18. The questions for missing values are not merged yet |
-| 3.4 | Web origins for each project, from phase 4 | done, not merged yet |
-| 3.5 | `setup`, `describe`, `doctor`, `mcp add` | done, not merged yet. `skill add` comes with phase 5 |
-| 3.6 | `test login`, `test email`, `logs tail`, `completion` | done, not merged yet. `test login` with a real provider is tested with mocks only |
+| 3.2 | `authctl api`, output, prompts, agent mode, exit codes | done, in production since 2026-12-18 |
+| 3.3 | Named commands for projects, users, providers, templates, email, logs | done, in production since 2026-12-18 |
+| 3.4 | Web origins for each project, from phase 4 | done, in production since 2026-12-18 |
+| 3.5 | `setup`, `describe`, `doctor`, `mcp add` | done, in production since 2026-12-18. `skill add` is in phase 5 |
+| 3.6 | `test login`, `test email`, `logs tail`, `completion` | done, in production since 2026-12-18. `test login` with a real provider is tested with mocks only |
 | 3.7 | `upgrade`, and a note when a new version is out | todo: needs npm, see question 6 |
 
 After 3.2 an agent can already do everything from the command line. After 3.5 a
@@ -382,23 +380,36 @@ secrets.
 
 ## Phase 5: skill
 
-Status: todo
+Status: doing. Built, and waits for a merge. On 2026-12-18 its steps and code were
+followed by hand in an empty Next.js app against a local service: registering, a
+protected page, refreshing and signing out worked. Still to do: the trial where
+a fresh Claude has only the skill, and a real Google sign-in.
 
-`skills/auth-service/SKILL.md` in this repo, installed by copying it to
-`~/.claude/skills/` or to another project.
+The skill is in [skills/auth-service](../skills/auth-service/SKILL.md).
+`authctl skill add` copies it to `~/.claude/skills/`, so every project has it.
 
 - It triggers on requests such as "add sign-in to this app" or "add Google
-  login".
-- It has one recipe each for a new project, a provider, a template, a user and
-  a password reset. Each lists the commands and what to ask you for, such as
-  the Google client id and the redirect URL to register there.
-- It tells the agent to start with `projects describe`, to use `--dry-run`
-  before a write, and to ask before any delete.
-- It points app code at the public routes in `docs/llms.md` and carries no
-  internals of this service.
+  login", and on looking after users and emails.
+- It has the steps for a new app, a provider, the users, the emails and a
+  sign-in that fails. Each says what to ask you for.
+- It tells the agent to start with `whoami` and `describe`, to use `--dry-run`,
+  and to ask before anything is removed.
+- It takes the routes from `get_integration_guide`, so it stays right when a
+  route changes, and carries no internals of this service.
+- It brings two files for the app, `auth-client.ts` and `auth-server.ts`. They
+  run against the real service in `test/skill/`.
 
-The MCP server exists since 2026-12-17: see [MCP.md](MCP.md). The skill teaches
-the order of the work, and an agent may use the CLI or the MCP server to do it.
+Two things came out while writing it:
+
+- **Provider sign-in needs the server of the app.** The service ties it to a
+  `SameSite=Lax` cookie on its own domain. A browser drops that cookie for an app
+  on another domain. The guide and `llms.md` said otherwise and are corrected.
+- **Passwords must not go through the server of the app.** The limit is five
+  failed sign-ins a minute for each address, and behind a server everybody has
+  the same one.
+
+`test/skill/skill.test.ts` fails when the skill names a command, a flag or a
+route that does not exist.
 
 ## Keeping production working
 

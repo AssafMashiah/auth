@@ -47,6 +47,7 @@ export function integrationGuide(input: {
     rules: [
       'Every answer is JSON: { success, data } or { success: false, error, code }.',
       'Send the access token as "Authorization: Bearer ...". When it expires, call POST /refresh and keep both new tokens.',
+      'Send passwords from the browser or the phone, not through the server of the app. Failed sign-ins are limited by address, and behind a server everybody shares one.',
       'A backend checks an access token with GET /me. The token carries no role, so roles belong to the app.',
       'Never put an API token (aat_...) or a service token in the code of the app or in a browser.',
     ],
