@@ -276,7 +276,7 @@ Tests come before code here. The guidelines for people and agents are in [CLAUDE
 [Hono](https://hono.dev/), [Drizzle](https://orm.drizzle.team/), [React](https://react.dev/) and
 [Tailwind CSS](https://tailwindcss.com/) on [Cloudflare Workers](https://workers.cloudflare.com/).
 
-Auth started from [evilUrge/cloudflare-auth](https://github.com/evilUrge/cloudflare-auth).
+Auth is based on the [thriv.es](https://thriv.es) auth project. Kudos to the thriv.es team for building the foundation it grew from.
 
 ## License
 
