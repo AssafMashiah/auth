@@ -6,7 +6,12 @@ compatibility_flags = [ "nodejs_compat" ]
 
 # Cloudflare Routes - Configure these for your domain
 routes = [
-  { pattern = "auth.buildingis.art", zone_name = "buildingis.art", custom_domain = true }
+  { pattern = "auth.buildingis.art", zone_name = "buildingis.art", custom_domain = true },
+  # The public page. These run in front of the site at buildingis.art, for this one path.
+  { pattern = "buildingis.art/auth", zone_name = "buildingis.art" },
+  { pattern = "buildingis.art/auth/*", zone_name = "buildingis.art" },
+  { pattern = "www.buildingis.art/auth", zone_name = "buildingis.art" },
+  { pattern = "www.buildingis.art/auth/*", zone_name = "buildingis.art" }
 ]
 
 # Serve admin UI static files

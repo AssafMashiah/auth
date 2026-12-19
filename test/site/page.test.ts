@@ -57,7 +57,7 @@ describe('the public page', () => {
     for (const link of links.filter((each) => !each.startsWith('https://'))) {
       if (link.startsWith('#')) expect(ids, link).toContain(link.slice(1));
       else {
-        // GitHub Pages serves the page from /auth/, so a path from the root would miss.
+        // The page is served from /auth/, so a path from the root would miss.
         expect(link.startsWith('/'), link).toBe(false);
         expect(existsSync(join(out, link)), link).toBe(true);
       }
@@ -80,6 +80,16 @@ describe('the public page', () => {
     }
   });
 
+  it('names its own address for search engines and link previews', () => {
+    expect(html).toContain('<link rel="canonical" href="https://buildingis.art/auth/">');
+    expect(html).toContain('property="og:image" content="https://buildingis.art/auth/images/');
+    expect(html).not.toContain('github.io');
+  });
+
+  it('links to the repository with the GitHub mark, and a name for it', () => {
+    expect(html).toMatch(/<a class="mark" href="https:\/\/github\.com\/AssafMashiah\/auth" aria-label="Auth on GitHub">\s*<svg[^>]*aria-hidden="true"/);
+  });
+
   it('describes every picture and keeps its room', () => {
     const pictures = html.match(/<img\b[^>]*>/g) ?? [];
     expect(pictures.length).toBeGreaterThan(1);
@@ -87,7 +97,7 @@ describe('the public page', () => {
   });
 
   it('keeps the live service to itself', () => {
-    expect(html).not.toContain('buildingis');
+    expect(html).not.toContain('auth.buildingis.art');
   });
 
   it('shows how to install the command line and the skill', () => {
@@ -137,7 +147,7 @@ describe('llms.txt', () => {
   it('links to plain text that exists', () => {
     const links = [...text.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]);
     for (const path of ['docs/llms.md', 'skills/auth-service/SKILL.md', 'cli/README.md', 'docs/MCP.md']) expect(links).toContain(raw + path);
-    const page = 'https://assafmashiah.github.io/auth/';
+    const page = 'https://buildingis.art/auth/';
     for (const link of links) {
       const file = link.startsWith(raw) ? join(root, link.slice(raw.length)) : join(out, link.slice(page.length));
       expect(link.startsWith(raw) || link.startsWith(page), link).toBe(true);
@@ -166,22 +176,5 @@ describe('the colours of the page', () => {
 
   it('shows the dot of the logo clearly on white', () => {
     expect(contrast(colours.dot, colours.page)).toBeGreaterThanOrEqual(3);
-  });
-});
-
-describe('the deploy of the page', () => {
-  const workflow = readFileSync(join(root, '.github/workflows/site.yml'), 'utf8');
-
-  it('runs when anything on the page changes', () => {
-    for (const path of ['site/**', 'scripts/build-site.mjs', 'admin/public/icon.svg', 'docs/images/**', 'docs/llms.md']) {
-      expect(workflow).toContain(`- ${path}`);
-    }
-    expect(workflow).toMatch(/branches: \[main\]/);
-  });
-
-  it('may publish the page and change nothing in the repository', () => {
-    expect(workflow).toMatch(/contents: read/);
-    expect(workflow).toMatch(/pages: write/);
-    expect(workflow).not.toMatch(/contents: write/);
   });
 });

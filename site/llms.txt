@@ -15,7 +15,7 @@ People sign in with email and password, Google, GitHub, Microsoft or Apple. Ther
 ## API
 
 - [API reference](https://raw.githubusercontent.com/AssafMashiah/auth/main/docs/llms.md): the routes, with request and response examples
-- [The same reference on this site](https://assafmashiah.github.io/auth/llms-full.txt): a copy from the last time the site was published
+- [The same reference on this site](https://buildingis.art/auth/llms-full.txt): a copy from the last time the site was published
 
 ## Run the service
 
