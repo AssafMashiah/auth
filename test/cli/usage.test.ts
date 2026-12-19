@@ -18,6 +18,11 @@ describe('authctl usage', () => {
     }
   });
 
+  it('tells its version', async () => {
+    const { default: own } = await import('../../cli/package.json');
+    expect(await f.cli(['--version'])).toMatchObject({ code: 0, out: `${own.version}\n` });
+  });
+
   it('shows the commands of a group', async () => {
     const help = await f.cli(['projects', '--help']);
     expect(help.out).toContain('projects create');

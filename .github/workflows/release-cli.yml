@@ -1,0 +1,81 @@
+# Releases authctl. Push a tag such as authctl-v0.2.0, with the same version in cli/package.json.
+# One file is built. GitHub Releases, npm and Homebrew all use it.
+#
+# npm trusts this workflow in place of a token: npmjs.com, package authctl, Settings, Trusted publisher.
+# npm offers that only for a package that exists, so the first version is published by hand.
+# A version that is on npm already is left alone.
+name: Release authctl
+
+on:
+  push:
+    tags: ['authctl-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-authctl
+  cancel-in-progress: false
+
+jobs:
+  github:
+    name: Build and release on GitHub
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Compare the tag with the version
+        run: test "$GITHUB_REF_NAME" = "authctl-v$(node -p "require('./cli/package.json').version")"
+
+      - run: npm ci
+      - run: npm run type-check
+      - run: npm test -- --run test/cli test/skill --testTimeout 30000 --hookTimeout 30000
+
+      - name: Build the package and its Homebrew formula
+        run: |
+          npm run build:cli
+          npm pack ./cli/dist
+          FILE=$(ls authctl-*.tgz)
+          node scripts/build-cli.mjs --formula "$FILE" "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$FILE" > authctl.rb
+
+      - name: Create the release
+        run: gh release create "$GITHUB_REF_NAME" authctl-*.tgz authctl.rb --verify-tag --title "authctl ${GITHUB_REF_NAME#authctl-v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # Apart from the build, so that nothing from npm runs next to the right to publish.
+  npm:
+    name: Publish to npm
+    needs: github
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Publish the file of the release
+        run: |
+          VERSION="${GITHUB_REF_NAME#authctl-v}"
+          if npm view "authctl@$VERSION" version 2>/dev/null | grep -q .; then
+            echo "authctl $VERSION is on npm already"
+            exit 0
+          fi
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern '*.tgz'
+          npm publish ./authctl-*.tgz --access public
+        env:
+          GH_TOKEN: ${{ github.token }}

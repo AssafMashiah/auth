@@ -16,6 +16,7 @@
     "db:create": "wrangler d1 create auth-db",
     "test": "vitest",
     "type-check": "tsc --noEmit && tsc -p cli && tsc -p skills",
+    "build:cli": "node scripts/build-cli.mjs",
     "authctl": "node cli/src/main.ts"
   },
   "overrides": {

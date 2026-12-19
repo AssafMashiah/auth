@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, rmSync, rmdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync, rmdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command, Context, FlagSpec } from '../command.ts';
@@ -6,8 +6,9 @@ import { UsageError } from '../errors.ts';
 import { readIfThere, write } from '../files.ts';
 
 const NAME = 'auth-service';
-/** The command runs from its repository, and the skill is next to it. */
-const SOURCE = fileURLToPath(new URL(`../../../skills/${NAME}/`, import.meta.url));
+/** The npm package brings the skill along. In the repository it is next to the CLI. */
+const SOURCE = ['../../skills', '../../../skills'].map((skills) => fileURLToPath(new URL(`${skills}/${NAME}/`, import.meta.url)))
+  .find((path) => existsSync(path))!;
 
 function filesOfTheSkill(): string[] {
   return (readdirSync(SOURCE, { recursive: true }) as string[]).filter((name) => /\.(md|ts)$/.test(name) && !/(^|[\\/])\._/.test(name)).sort();

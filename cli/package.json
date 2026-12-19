@@ -2,7 +2,23 @@
   "name": "authctl",
   "version": "0.1.0",
   "private": true,
-  "description": "Command line for the Auth service",
+  "description": "Add sign-in to your apps and manage their users from the terminal",
+  "license": "MIT",
+  "keywords": [
+    "auth",
+    "authentication",
+    "login",
+    "oauth",
+    "cli",
+    "cloudflare-workers"
+  ],
+  "homepage": "https://github.com/AssafMashiah/auth/tree/main/cli",
+  "bugs": "https://github.com/AssafMashiah/auth/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AssafMashiah/auth.git",
+    "directory": "cli"
+  },
   "type": "module",
   "bin": {
     "authctl": "src/main.ts"
