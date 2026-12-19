@@ -17,7 +17,7 @@ One place for the sign-in of all your projects. It runs on Cloudflare Workers wi
 </picture>
 
 [Install](#install) · [Features](#features) · [How to use it](#how-to-use-it) · [The admin](#the-admin) ·
-[Deploy your own](#deploy-your-own) · [Develop](#develop)
+[This deployment](#this-deployment) · [Deploy your own](#deploy-your-own) · [Develop](#develop)
 
 ## Install
 
@@ -194,6 +194,32 @@ The pictures show made-up projects and people.
 Admins sign in with Google, with a password, or with either one. Setup is in
 [docs/ADMIN-GOOGLE-LOGIN.md](docs/ADMIN-GOOGLE-LOGIN.md).
 
+## This deployment
+
+This repository runs on Cloudflare Workers, in the Cloudflare account `5eab29f46ec31fb183a82b0861479d5c`. Cloudflare
+Workers Builds deploys it from GitHub when a branch changes. GitHub Actions only checks the code
+([.github/workflows/checks.yml](.github/workflows/checks.yml)) and deploys nothing.
+
+| | Production | Dev |
+| --- | --- | --- |
+| Branch | `main` | `dev` |
+| Config | `wrangler.toml` | `wrangler.dev.toml` |
+| Worker | `auth` | `auth-dev` |
+| Address | `auth.buildingis.art` | `auth-dev.buildingis.art` |
+| D1 database | `auth-db` | `auth-db-dev` |
+| Admin password login | off, except for service accounts | on |
+
+Production also serves the [public page](https://buildingis.art/auth/) on `buildingis.art/auth/*` and
+`www.buildingis.art/auth/*`, in front of the site at `buildingis.art`. Both Workers serve the admin from `admin/dist`
+and send email through the Cloudflare Email Service binding `EMAIL`.
+
+Never delete `main` or `dev`. To deploy by hand from your own machine:
+
+```bash
+npm run deploy       # production: builds the admin, applies the migrations to auth-db, deploys auth
+npm run deploy:dev   # dev: the same with wrangler.dev.toml
+```
+
 ## Deploy your own
 
 You need [Node.js](https://nodejs.org/) 24 or later, a Cloudflare account and
@@ -231,7 +257,16 @@ wrangler secret put ENCRYPTION_KEY
 wrangler secret put AUTH_BOOTSTRAP_SECRET
 ```
 
-Make a separate value for each one with `openssl rand -base64 32`.
+Make a separate value for each one with `openssl rand -base64 32`. These are optional:
+
+| Secret | For |
+| --- | --- |
+| `ADMIN_GOOGLE_CLIENT_SECRET` | Google sign-in to the admin, see [docs/ADMIN-GOOGLE-LOGIN.md](docs/ADMIN-GOOGLE-LOGIN.md) |
+| `ADMIN_PASSWORD_SERVICE_ACCOUNTS` | The admins that keep a password once `ADMIN_PASSWORD_LOGIN` is `off` |
+| `APPLE_PRIVATE_KEY` | The Apple `.p8` key, which ends a grant at Apple when someone disconnects Apple |
+| `CF_ACCOUNT_ID`, `CF_API_TOKEN` | The Cloudflare email provider, when it is not set in the admin |
+
+For the dev Worker, add `--config wrangler.dev.toml` to each command.
 
 ### 5. Create the first admin
 
