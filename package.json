@@ -6,6 +6,7 @@
   "scripts": {
     "build": "cd admin && npm install && npm run build",
     "build:admin": "cd admin && npm run build",
+    "build:site": "node scripts/build-site.mjs",
     "dev": "npm run build:admin && wrangler dev",
     "deploy": "npm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "deploy:dev": "npm run build && wrangler d1 migrations apply DB --remote --config wrangler.dev.toml && wrangler deploy --config wrangler.dev.toml",

@@ -267,6 +267,7 @@ Fill in `.dev.vars` before you start. The service then runs at `http://localhost
 | `npm test` | Runs the tests |
 | `npm run type-check` | Checks the types |
 | `npm run build` | Builds the admin |
+| `npm run build:site` | Builds the [public page](https://buildingis.art/auth/) from `site/`. The admin build does this too |
 
 Tests come before code here. The guidelines for people and agents are in [CLAUDE.md](CLAUDE.md).
 

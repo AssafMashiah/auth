@@ -120,6 +120,20 @@ function cookieValue(request: Request, name: string): string | undefined {
 // Initialize Hono app
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
+// ============================================================
+// THE PUBLIC PAGE - site/, at buildingis.art/auth/
+// ============================================================
+
+// Before the middleware, because the page needs neither CORS nor the database.
+app.get('/auth', (c) => c.redirect('/auth/'));
+app.get('/auth/*', async (c) => {
+  const url = new URL(c.req.url);
+  const file = new URL(url.pathname.replace(/^\/auth/, '/site'), url.origin);
+  const response = await c.env.ASSETS.fetch(new Request(file, c.req.raw));
+  // The assets lead index.html to its folder, by a path that only they know.
+  return response.headers.has('Location') ? c.redirect('/auth/') : response;
+});
+
 // Global middleware
 app.use('*', corsMiddleware);
 app.onError(errorHandler);
