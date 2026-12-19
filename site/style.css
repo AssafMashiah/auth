@@ -50,7 +50,7 @@ code { font-size: 0.9em; }
 img { display: block; max-width: 100%; height: auto; }
 :focus-visible { outline: 3px solid var(--indigo); outline-offset: 3px; border-radius: 4px; }
 
-pre { padding: 1.05rem 1.25rem; border-radius: 10px; background: var(--page); font-size: 0.9063rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre { padding: 1.05rem 1.25rem; border-radius: 10px; background: var(--tint); font-size: 0.9063rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 pre code { font-size: inherit; }
 .lead { max-width: 42rem; margin-top: 1.1rem; color: var(--muted); font-size: 1.1875rem; }
 .whole { white-space: nowrap; }
@@ -139,12 +139,13 @@ section[id] { padding-block: var(--section); }
 .ways pre { margin-top: 1rem; }
 
 .tinted { background: var(--tint); }
+.tinted pre { background: var(--page); }
 .steps { display: grid; gap: 2.5rem; margin-top: 2.75rem; counter-reset: step; }
 .steps li { display: grid; grid-template-columns: 3.25rem minmax(0, 46rem); row-gap: 0.75rem; counter-increment: step; }
 .steps li > * { grid-column: 2; }
 .steps li::before { content: counter(step); grid-row: 1; color: var(--indigo); font: 1.5rem/1.3 var(--display); }
 .steps p { color: var(--muted); }
-.steps p code { color: var(--ink); }
+.steps p code, .lead code { color: var(--ink); }
 
 footer { padding-block: 2.5rem 3.5rem; color: var(--muted); font-size: 0.9375rem; }
 footer p + p { max-width: 44rem; margin-top: 1.25rem; }

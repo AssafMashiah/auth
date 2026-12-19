@@ -31,8 +31,13 @@ deploy one.
    service accepts them.
 2. What an app gets.
 3. The admin, in pictures.
-4. How to connect an app: the command line, an agent, or plain HTTP.
-5. How to deploy your own.
+4. How to install `authctl` and the skill. It shows the clone, because `authctl`
+   is not on npm. Change the first step when it is.
+5. How to connect an app: the command line, an agent, or plain HTTP.
+6. How to deploy your own.
+
+`llms.txt` at the root of the site points agents to the documentation as plain
+text. `llms-full.txt` is a copy of `docs/llms.md`, made by the build.
 
 Auth0 is named as a reference only: like it, but run by you. There is no
 comparison on the page.

@@ -26,6 +26,7 @@
       <a class="brand" href="#main"><img src="icon.svg" alt="" width="38" height="38">Auth</a>
       <nav aria-label="Main">
         <a href="#features">Features</a>
+        <a href="#install">Install</a>
         <a href="#connect">Connect an app</a>
         <a href="#deploy">Deploy</a>
       </nav>
@@ -115,7 +116,8 @@
       </div>
       <div>
         <dt>A way in from Supabase</dt>
-        <dd>Import the users you have there. A preview shows what will come over before anything changes.</dd>
+        <dd>Import the users you have there, after a preview of what will come over. Passwords stay behind, so people choose a
+          new one.</dd>
       </div>
     </dl>
   </section>
@@ -129,6 +131,36 @@
       <img class="phone" src="images/phone.png" alt="The side menu of the admin on a phone, with the list of projects open" width="780" height="1560" loading="lazy">
     </div>
     <p class="note">The projects and people in the pictures are made up.</p>
+  </section>
+
+  <section id="install" class="wrap">
+    <h2>Install the command line and the skill</h2>
+    <p class="lead"><code>authctl</code> runs your service from a terminal. The skill teaches your coding agent to add sign-in to
+      any app with it. You need Node.js 24 or later.</p>
+    <ol class="steps">
+      <li>
+        <h3>Download the command line</h3>
+        <pre><code>git clone https://github.com/AssafMashiah/auth.git
+npm install -g ./auth/cli</code></pre>
+        <p>It runs from that folder, so keep the folder. A <code>git pull</code> updates it.</p>
+      </li>
+      <li>
+        <h3>Sign in to your service</h3>
+        <pre><code>authctl login --url https://auth.example.com</code></pre>
+        <p>Use the address of your own service. If you have none yet, <a href="#deploy">deploy it first</a>.</p>
+      </li>
+      <li>
+        <h3>Install the skill</h3>
+        <pre><code>authctl skill add</code></pre>
+        <p>Claude Code then has it in every app. Add <code>--here</code> to put it in one app, or <code>--dir PATH</code> for the
+          skills folder of another agent. <a href="https://github.com/AssafMashiah/auth/blob/main/skills/auth-service/SKILL.md">Read the skill</a></p>
+      </li>
+      <li>
+        <h3>Ask for sign-in</h3>
+        <p>Open Claude Code in any of your apps and write:</p>
+        <pre><code>add login to this app</code></pre>
+      </li>
+    </ol>
   </section>
 
   <section id="connect" class="night">
@@ -207,6 +239,7 @@ npx wrangler secret put AUTH_BOOTSTRAP_SECRET</code></pre>
       <a href="https://github.com/AssafMashiah/auth/blob/main/docs/llms.md">API reference</a>
       <a href="https://github.com/AssafMashiah/auth/blob/main/cli/README.md">Command line</a>
       <a href="https://github.com/AssafMashiah/auth/blob/main/docs/MCP.md">MCP server</a>
+      <a href="llms.txt">llms.txt</a>
     </p>
     <p>Auth started from <a href="https://github.com/evilUrge/cloudflare-auth">evilUrge/cloudflare-auth</a>. It is an independent
       project, with no connection to Auth0. Auth0 is a trademark of Okta.</p>

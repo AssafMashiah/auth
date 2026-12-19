@@ -11,6 +11,7 @@ on:
       - scripts/build-site.mjs
       - admin/public/icon.svg
       - docs/images/**
+      - docs/llms.md
       - .github/workflows/site.yml
   workflow_dispatch:
 

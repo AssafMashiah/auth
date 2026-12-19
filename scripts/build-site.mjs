@@ -1,5 +1,5 @@
-// Builds the public page into site/dist. The logo and the pictures come from the product, so there
-// is one copy of each in the repository. GitHub Pages serves the result.
+// Builds the public page into site/dist. The logo, the pictures and the API reference come from the
+// product, so there is one copy of each in the repository. GitHub Pages serves the result.
 import { cpSync, readdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,8 @@ export function buildSite(out = join(root, 'site/dist')) {
   }
   copy('admin/public/icon.svg', 'icon.svg');
   copy('docs/images', 'images');
+  // llms.txt points agents at the documentation. This is the long one, next to it.
+  copy('docs/llms.md', 'llms-full.txt');
   return out;
 }
 

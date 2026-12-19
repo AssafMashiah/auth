@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { COMMANDS } from '../../cli/src/commands/index';
 import { buildSite } from '../../scripts/build-site.mjs';
 import { ROUTE_TOOLS } from '../../src/mcp/tools';
 import { contrast, theme } from '../helpers/contrast';
@@ -89,6 +90,26 @@ describe('the public page', () => {
     expect(html).not.toContain('buildingis');
   });
 
+  it('shows how to install the command line and the skill', () => {
+    for (const step of ['git clone https://github.com/AssafMashiah/auth.git', 'npm install -g ./auth/cli', 'authctl login --url', 'authctl skill add']) {
+      expect(html).toContain(step);
+    }
+  });
+
+  it('names only commands and flags that authctl has', () => {
+    const lines = [...html.matchAll(/<code>(?:<b>\$ )?(authctl [^<]+)/g)].flatMap((match) => match[1].split('\n'));
+    expect(lines.length).toBeGreaterThan(3);
+    for (const line of lines) {
+      const command = COMMANDS.find(({ name }) => `${line} `.startsWith(`authctl ${name} `));
+      expect(command, line).toBeDefined();
+      for (const [, flag] of line.matchAll(/ --([\w-]+)/g)) expect(Object.keys(command!.flags ?? {}), line).toContain(flag);
+    }
+  });
+
+  it('says that an import from Supabase leaves the passwords behind', () => {
+    expect(html).toMatch(/Supabase[\s\S]{0,200}Passwords stay behind/);
+  });
+
   it('claims no way to sign in that the service lacks', () => {
     const paths = ROUTE_TOOLS.map((tool) => tool.path).join(' ');
     // When one of these gets a route, this test says that the page may mention it.
@@ -100,6 +121,35 @@ describe('the public page', () => {
     const text = html.replace(/<(script|style|pre|code)\b[\s\S]*?<\/\1>/g, '').replace(/<[^>]*>/g, ' ');
     expect(text).not.toMatch(/[—–!]|&[mn]dash;| -- /);
   });
+});
+
+describe('llms.txt', () => {
+  const raw = 'https://raw.githubusercontent.com/AssafMashiah/auth/main/';
+  let text: string;
+  beforeAll(() => { text = readFileSync(join(out, 'llms.txt'), 'utf8'); });
+
+  it('has a title, a summary and sections of links', () => {
+    expect(text).toMatch(/^# .+\n\n> .+\n/);
+    expect(text.match(/^# /gm)).toHaveLength(1);
+    expect(text.match(/^## /gm)!.length).toBeGreaterThan(1);
+  });
+
+  it('links to plain text that exists', () => {
+    const links = [...text.matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1]);
+    for (const path of ['docs/llms.md', 'skills/auth-service/SKILL.md', 'cli/README.md', 'docs/MCP.md']) expect(links).toContain(raw + path);
+    const page = 'https://assafmashiah.github.io/auth/';
+    for (const link of links) {
+      const file = link.startsWith(raw) ? join(root, link.slice(raw.length)) : join(out, link.slice(page.length));
+      expect(link.startsWith(raw) || link.startsWith(page), link).toBe(true);
+      expect(existsSync(file), link).toBe(true);
+    }
+  });
+
+  it('comes with the whole API reference, as it is in the repository', () => {
+    expect(readFileSync(join(out, 'llms-full.txt'), 'utf8')).toBe(readFileSync(join(root, 'docs/llms.md'), 'utf8'));
+  });
+
+  it('is linked from the page', () => expect(values('href')).toContain('llms.txt'));
 });
 
 describe('the colours of the page', () => {
@@ -123,7 +173,7 @@ describe('the deploy of the page', () => {
   const workflow = readFileSync(join(root, '.github/workflows/site.yml'), 'utf8');
 
   it('runs when anything on the page changes', () => {
-    for (const path of ['site/**', 'scripts/build-site.mjs', 'admin/public/icon.svg', 'docs/images/**']) {
+    for (const path of ['site/**', 'scripts/build-site.mjs', 'admin/public/icon.svg', 'docs/images/**', 'docs/llms.md']) {
       expect(workflow).toContain(`- ${path}`);
     }
     expect(workflow).toMatch(/branches: \[main\]/);
