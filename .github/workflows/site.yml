@@ -1,0 +1,57 @@
+# Publishes the public page in site/ to GitHub Pages.
+# The repository needs Pages switched on, with GitHub Actions as its source.
+# The Worker is not part of this. Cloudflare Workers Builds deploys it.
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - scripts/build-site.mjs
+      - admin/public/icon.svg
+      - docs/images/**
+      - .github/workflows/site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time. One that has started is allowed to finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and publish the page
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The script uses Node alone, so there is nothing to install.
+      - name: Build the page
+        run: node scripts/build-site.mjs
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+
+      - id: deployment
+        uses: actions/deploy-pages@v5

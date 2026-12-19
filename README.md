@@ -243,6 +243,7 @@ Fill in `.dev.vars` before you start. The service then runs at `http://localhost
 | `npm test` | Runs the tests |
 | `npm run type-check` | Checks the types |
 | `npm run build` | Builds the admin |
+| `npm run build:site` | Builds the [public page](https://assafmashiah.github.io/auth/) from `site/` into `site/dist` |
 
 Tests come before code here. The guidelines for people and agents are in [CLAUDE.md](CLAUDE.md).
 

@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auth, your very own Auth0-like service</title>
+  <meta name="description" content="One place for the sign-in of every app you build. It runs in your Cloudflare account, and your users stay in your database.">
+  <link rel="canonical" href="https://assafmashiah.github.io/auth/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://assafmashiah.github.io/auth/">
+  <meta property="og:title" content="Auth, your very own Auth0-like service">
+  <meta property="og:description" content="One place for the sign-in of every app you build. It runs in your Cloudflare account, and your users stay in your database.">
+  <meta property="og:image" content="https://assafmashiah.github.io/auth/images/project-light.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="ribbon.js"></script>
+  <script type="module" src="demo.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+
+  <div class="opening">
+    <canvas id="ribbon" aria-hidden="true"></canvas>
+    <header class="top wrap">
+      <a class="brand" href="#main"><img src="icon.svg" alt="" width="38" height="38">Auth</a>
+      <nav aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#connect">Connect an app</a>
+        <a href="#deploy">Deploy</a>
+      </nav>
+      <a class="button plain" href="https://github.com/AssafMashiah/auth">GitHub</a>
+    </header>
+
+    <main id="main" class="hero wrap">
+      <div class="pitch">
+        <h1>Your very own <span class="whole">Auth0-like</span> service</h1>
+        <p>One place for the sign-in of every app you build. It runs in your Cloudflare account, and your users stay in
+          your database.</p>
+        <p class="actions">
+          <a class="button" href="#deploy">Deploy your own</a>
+          <a class="button plain" href="https://github.com/AssafMashiah/auth">Read the code</a>
+        </p>
+      </div>
+
+      <section class="demo" aria-labelledby="demo-title">
+        <h2 id="demo-title">Dana uses three of your apps</h2>
+        <p>Sign in to one, and see which of them accepts the token.</p>
+        <ul id="projects">
+          <li data-name="field-notes">
+            <span class="name">field-notes</span>
+            <code>field_notes_users</code>
+            <span class="verdict"></span>
+            <button type="button" aria-label="Sign in to field-notes">Sign in</button>
+          </li>
+          <li data-name="storefront">
+            <span class="name">storefront</span>
+            <code>storefront_users</code>
+            <span class="verdict"></span>
+            <button type="button" aria-label="Sign in to storefront">Sign in</button>
+          </li>
+          <li data-name="coach">
+            <span class="name">coach</span>
+            <code>coach_users</code>
+            <span class="verdict"></span>
+            <button type="button" aria-label="Sign in to coach">Sign in</button>
+          </li>
+        </ul>
+        <p id="token" aria-hidden="true"><span></span>.<span></span>.<span></span></p>
+        <p id="result" role="status"></p>
+        <noscript><p>The demo needs JavaScript. The rest of the page works without it.</p></noscript>
+        <p class="note">These are real tokens, made and checked in your browser. Nothing is sent.</p>
+      </section>
+    </main>
+  </div>
+
+  <section id="features" class="wrap">
+    <h2>What every app gets</h2>
+    <p class="lead">Like Auth0, it looks after accounts, sign-in and emails for your apps. The difference is that you run it,
+      so the code, the users and the rules are yours.</p>
+    <dl class="features">
+      <div>
+        <dt>Ways to sign in</dt>
+        <dd>Email and password, Google, GitHub, Microsoft and Apple. People can link Google and Apple to the account they
+          already have.</dd>
+      </div>
+      <div>
+        <dt>A project of its own</dt>
+        <dd>Each app has a separate user table, token secret and settings. A token from one app means nothing to the
+          next.</dd>
+      </div>
+      <div>
+        <dt>Account pages</dt>
+        <dd>Routes to change a password or an email address, see the devices that are signed in, end their sessions and
+          delete the account.</dd>
+      </div>
+      <div>
+        <dt>Emails in your own words</dt>
+        <dd>Confirmation, welcome, password reset and email change, with a version for each app. There are twelve ways to
+          send them, and a second provider takes over when the first one fails.</dd>
+      </div>
+      <div>
+        <dt>Brakes on guessing</dt>
+        <dd>After three failed sign-ins for one person in five minutes, or five from one address in a minute, the next try
+          has to wait.</dd>
+      </div>
+      <div>
+        <dt>A record of what happened</dt>
+        <dd>Sign-ins, password resets and admin changes are in an audit log, for each app and for the whole service.</dd>
+      </div>
+      <div>
+        <dt>Secrets kept secret</dt>
+        <dd>Passwords are hashed with bcrypt. The client secrets of your sign-in providers are encrypted in the
+          database.</dd>
+      </div>
+      <div>
+        <dt>A way in from Supabase</dt>
+        <dd>Import the users you have there. A preview shows what will come over before anything changes.</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section id="admin" class="wrap">
+    <h2>Run it all from one admin</h2>
+    <p class="lead">Projects, users, providers, email templates and the audit log are in one place. Give others a role that
+      fits: a viewer reads, an admin edits projects and their users, and a super admin does everything.</p>
+    <div class="stage">
+      <img class="screen" src="images/users-light.png" alt="The users of a project in the admin, with their status and last sign-in" width="2560" height="1600" loading="lazy">
+      <img class="phone" src="images/phone.png" alt="The side menu of the admin on a phone, with the list of projects open" width="780" height="1560" loading="lazy">
+    </div>
+    <p class="note">The projects and people in the pictures are made up.</p>
+  </section>
+
+  <section id="connect" class="night">
+    <div class="wrap">
+      <h2>Connect an app with one command</h2>
+      <p class="lead">Run <code>authctl setup</code> in the folder of your app. It knows Next.js, Vite, Expo, Hono and Node,
+        shows every change and waits for your yes.</p>
+      <div class="connect">
+        <pre><code><b>$ authctl setup --name my-app --site-url https://my.app</b>
+Found Next.js in package.json.
+
+This will
+  + create project my-app
+  + write authctl.json
+  + write .env.local
+  + write .mcp.json: the service for claude
+Go on? [Y/n] <b>y</b>
+Done.
+
+Give this to your coding agent to have it write the pages:
+…</code></pre>
+        <div class="ways">
+          <h3>Let your agent write the pages</h3>
+          <p>The service is an MCP server too. Your coding agent looks up the routes, sets up the project and tries the
+            sign-in, with a token that you can limit to one project or to reading.
+            <a href="https://github.com/AssafMashiah/auth/blob/main/docs/MCP.md">Set up MCP</a></p>
+          <h3>Or call it yourself</h3>
+          <p>It is plain HTTP, so any language works.
+            <a href="https://github.com/AssafMashiah/auth/blob/main/docs/llms.md">See every route</a></p>
+          <pre><code>POST /api/auth/my_app/login
+{ "email": "dana@example.com", "password": "…" }</code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="deploy" class="tinted">
+    <div class="wrap">
+      <h2>Deploy your own</h2>
+      <p class="lead">You need Node.js 24 and a Cloudflare account.</p>
+      <ol class="steps">
+        <li>
+          <h3>Get the code</h3>
+          <pre><code>git clone https://github.com/AssafMashiah/auth.git
+cd auth
+npm install</code></pre>
+        </li>
+        <li>
+          <h3>Create the database</h3>
+          <pre><code>npx wrangler d1 create auth-db</code></pre>
+          <p>Put the id it prints, and your own domain, in <code>wrangler.toml</code>.</p>
+        </li>
+        <li>
+          <h3>Deploy the service</h3>
+          <pre><code>npm run deploy</code></pre>
+          <p>This builds the admin, creates the tables and puts the Worker online.</p>
+        </li>
+        <li>
+          <h3>Set three secrets</h3>
+          <pre><code>npx wrangler secret put ADMIN_SESSION_SECRET
+npx wrangler secret put ENCRYPTION_KEY
+npx wrangler secret put AUTH_BOOTSTRAP_SECRET</code></pre>
+          <p>Make a separate value for each with <code>openssl rand -base64 32</code>.</p>
+        </li>
+        <li>
+          <h3>Create the first admin</h3>
+          <p>You do this through an address that works once. <a href="https://github.com/AssafMashiah/auth/blob/main/docs/SECURITY-BOOTSTRAP.md">See how to get it</a></p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <footer class="wrap">
+    <p>
+      <a href="https://github.com/AssafMashiah/auth">Source code</a>
+      <a href="https://github.com/AssafMashiah/auth/blob/main/docs/llms.md">API reference</a>
+      <a href="https://github.com/AssafMashiah/auth/blob/main/cli/README.md">Command line</a>
+      <a href="https://github.com/AssafMashiah/auth/blob/main/docs/MCP.md">MCP server</a>
+    </p>
+    <p>Auth started from <a href="https://github.com/evilUrge/cloudflare-auth">evilUrge/cloudflare-auth</a>. It is an independent
+      project, with no connection to Auth0. Auth0 is a trademark of Okta.</p>
+  </footer>
+</body>
+</html>
