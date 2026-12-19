@@ -16,16 +16,133 @@ One place for the sign-in of all your projects. It runs on Cloudflare Workers wi
   <img src="docs/images/project-light.png" alt="The admin, with the projects in the side menu" />
 </picture>
 
-## What it does
+[Features](#features) · [How to use it](#how-to-use-it) · [The admin](#the-admin) ·
+[Deploy your own](#deploy-your-own) · [Develop](#develop)
 
-- **Projects.** Each project has its own user table, its own JWT secret and its own settings.
-- **Sign-in.** Email and password, or Google, GitHub, Microsoft and Apple.
-- **Emails.** Welcome, confirmation, password reset, magic link, email change and one-time code. A project can have its
-  own version of each.
-- **Email delivery.** SendGrid, Postmark, Mailgun, Brevo, MailerSend, Mailchimp, Mailjet, SMTP2Go, Mailtrap, Resend,
-  Cloudflare or your own SMTP server, with a fallback for when the first one fails.
-- **Audit log.** Sign-ins, password resets and admin changes, per project and for the whole service.
+## Features
+
+### For the people who use your apps
+
+- **Email and password**, with a confirmation email and a password reset.
+- **Google, GitHub, Microsoft and Apple.** You choose the providers for each project.
+- **An account they control.** They can connect or disconnect Google and Apple, change their email address, set a
+  password, sign out other devices and delete the account.
+
+### For each project
+
+- **Separate users.** Each project has its own user table, JWT secret and session lengths.
+- **Its own emails.** Change the subject and the text of every email, and send yourself a test.
+- **Its own web addresses.** A new web app may call the service without a deploy.
+- **An import from Supabase.** Users come over with their names and providers, and set a new password.
+
+### For you
+
+- **An admin in the browser** for projects, users, providers, emails and settings.
+- **A command line**, `authctl`, that does the same, connects an app in one command and finds what is wrong.
+- **An MCP server**, so a coding agent can set up a project and look up the routes by itself.
+- **Admin roles and API tokens.** A token reads or writes, covers one project or all of them, and ends on a date.
+- **An audit log** of sign-ins, password resets and admin changes.
+
+### Under the hood
+
+- **Email delivery** through SendGrid, Postmark, Mailgun, Brevo, MailerSend, Mailchimp, Mailjet, SMTP2Go, Mailtrap,
+  Resend, Cloudflare or your own SMTP server, with a fallback for when the first one fails.
 - **Rate limits.** Too many failed sign-ins from one address, or for one person, are blocked for a while.
+- **Short sessions.** An access token lasts an hour by default. A refresh token changes each time it is used.
+- **Protected secrets.** Passwords are hashed with bcrypt, and provider secrets are encrypted.
+
+## How to use it
+
+You need a running service. Use one that you have, or [deploy your own](#deploy-your-own).
+
+### 1. Install the command line
+
+It needs Node.js 24 or later.
+
+```bash
+git clone https://github.com/AssafMashiah/auth.git
+npm install -g ./auth/cli
+```
+
+### 2. Connect your app
+
+In the folder of your app:
+
+```bash
+authctl setup
+```
+
+It asks for the address of the service and signs you in. Then it creates the project, writes the config of the app and
+prints a prompt that has your coding agent write the sign-in pages. It shows every change before it makes it.
+
+### 3. Sign people in
+
+Every route of a project starts with `/api/auth/<project id>`. The sign-in form calls it from the browser:
+
+```ts
+const base = `${AUTH_URL}/api/auth/${AUTH_PROJECT_ID}`;
+
+const response = await fetch(`${base}/login`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email, password }),
+});
+const { success, data, error } = await response.json();
+// data: { user, accessToken, refreshToken }
+```
+
+Send passwords from the browser and not through your own server. The service blocks an address after a few failed
+sign-ins, and behind your server all of your users share one address.
+
+Your server asks the service who an access token belongs to:
+
+```ts
+const me = await fetch(`${base}/me`, { headers: { Authorization: `Bearer ${accessToken}` } });
+```
+
+| Route | What it does |
+| --- | --- |
+| `POST /register` | Creates an account and sends the confirmation email |
+| `POST /login` | Signs in with an email address and a password |
+| `POST /refresh` | Gives a new pair of tokens for a refresh token |
+| `POST /logout` | Ends the session |
+| `GET /me` | Tells who an access token belongs to |
+| `POST /forgot-password`, `POST /reset-password` | Send the reset email, and set the new password |
+
+`authctl projects describe my_app` prints the addresses for your project. The full list, with examples, is in
+[docs/llms.md](docs/llms.md) and in the admin under **API docs**, where you can also download a Postman collection.
+
+### 4. Check it
+
+```bash
+authctl doctor my_app
+authctl test email welcome --project my_app
+authctl logs tail --project my_app
+```
+
+`doctor` names each problem with the command that fixes it.
+
+### Everyday commands
+
+```bash
+authctl users list --project my_app --search dana
+authctl users reset-password dana@example.com --project my_app
+authctl providers set google --project my_app --client-id ID --client-secret-stdin < secret.txt
+authctl templates set welcome --project my_app --subject "Welcome" --html welcome.html
+```
+
+Every command works with flags alone, so scripts can use it too. More is in [cli/README.md](cli/README.md).
+
+### Use it with a coding agent
+
+`authctl setup` connects Claude Code to the MCP server of the service, at `/mcp`. `authctl mcp add --client cursor` does
+the same for Cursor. The agent needs an API token, see [docs/MCP.md](docs/MCP.md). An agent without MCP can read
+[docs/llms.md](docs/llms.md).
+
+### Call the admin API
+
+Scripts send an API token in place of a browser session. Create one in the admin under **API tokens**, or with
+`authctl tokens create`. The top of [docs/llms.md](docs/llms.md) shows how to send it.
 
 ## The admin
 
@@ -52,31 +169,6 @@ The pictures show made-up projects and people.
 
 Admins sign in with Google, with a password, or with either one. Setup is in
 [docs/ADMIN-GOOGLE-LOGIN.md](docs/ADMIN-GOOGLE-LOGIN.md).
-
-## Use it from your app
-
-Give your coding agent [docs/llms.md](docs/llms.md). It lists every endpoint with request and response examples. The same
-reference is in the admin under **API docs**, with a Postman collection to download.
-
-Scripts and agents call the admin API with an API token in place of a browser session. A token has a scope, read or write.
-Create one in the admin under **API tokens**. See the top of [docs/llms.md](docs/llms.md).
-
-The service is an MCP server too, at `/mcp`. An agent that works on your app can set up the project and look up the routes
-by itself. See [docs/MCP.md](docs/MCP.md).
-
-## Run it from the command line
-
-`authctl` does what the admin does: projects, users, providers, email templates and the rest.
-
-```bash
-npm install -g ./cli
-cd ../my-app
-authctl setup
-```
-
-`setup` signs you in, creates the project, writes the config of the app and prints a prompt for your coding agent.
-
-Every command works with flags alone, so scripts and agents can use it too. See [cli/README.md](cli/README.md).
 
 ## Deploy your own
 
