@@ -22,6 +22,67 @@ export interface APIEndpoint {
 export const apiEndpoints: APIEndpoint[] = [
   // Admin Authentication
   {
+    method: 'GET',
+    path: '/api/admin/login-options',
+    title: 'Admin Login Options',
+    description: 'Which ways to sign in to the admin manager are open',
+    category: 'Admin Auth',
+    authentication: 'None',
+    responses: [
+      { status: 200, description: 'The open ways to sign in', example: { success: true, data: { google: true, password: true } } },
+    ],
+  },
+  {
+    method: 'GET',
+    path: '/api/admin/google/start',
+    title: 'Admin Login with Google',
+    description: 'Open this in a browser. It goes to Google and comes back with an admin session cookie. Only existing admins get in',
+    category: 'Admin Auth',
+    authentication: 'None',
+    responses: [
+      { status: 302, description: 'Redirect to Google', example: null },
+    ],
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/cli/approve',
+    title: 'Approve the CLI',
+    description: 'Let authctl in, from a signed-in browser. The answer is a one-time code that works for five minutes',
+    category: 'Admin Auth',
+    authentication: 'Admin Session',
+    requestBody: {
+      type: 'application/json',
+      schema: {
+        name: 'string (required)',
+        scope: 'read | write (required)',
+        projectId: 'string',
+        expiresInDays: 'number, 1 to 365. Default 90',
+        challenge: 'string (required). The SHA-256 of the verifier, as base64url',
+      },
+      example: { name: 'authctl on my-laptop', scope: 'write', expiresInDays: 90, challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM' },
+    },
+    responses: [
+      { status: 201, description: 'Approved', example: { success: true, data: { code: 'one_time_code_here' } } },
+    ],
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/cli/token',
+    title: 'Trade a CLI Code',
+    description: 'authctl trades the code and its verifier for an API token. A code works once, and a wrong verifier ends it',
+    category: 'Admin Auth',
+    authentication: 'None',
+    requestBody: {
+      type: 'application/json',
+      schema: { code: 'string (required)', verifier: 'string (required)' },
+      example: { code: 'one_time_code_here', verifier: 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk' },
+    },
+    responses: [
+      { status: 201, description: 'The token', example: { success: true, data: { name: 'authctl on my-laptop', scope: 'write', projectId: null, token: 'aat_your_api_token' } } },
+      { status: 401, description: 'The code is wrong, used or too old', example: { success: false, error: 'The code is not valid or has expired. Sign in again.' } },
+    ],
+  },
+  {
     method: 'POST',
     path: '/api/admin/login',
     title: 'Admin Login',
@@ -75,7 +136,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Admin Auth',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -98,7 +159,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -130,7 +191,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     requestBody: {
       type: 'application/json',
@@ -138,11 +199,17 @@ export const apiEndpoints: APIEndpoint[] = [
         name: 'string (required) - lowercase, hyphens, underscores only',
         description: 'string (optional)',
         environment: 'string (optional) - development | staging | production',
+        siteUrl: 'string (optional) - used in the links of emails',
+        redirectUrls: 'string[] (optional) - where a provider sign-in may return to',
+        webOrigins: 'string[] (optional) - web addresses whose pages may call /api/auth of this project, without a path',
       },
       example: {
         name: 'my-app',
         description: 'My Application',
         environment: 'production',
+        siteUrl: 'https://myapp.com',
+        redirectUrls: ['https://myapp.com/auth/callback'],
+        webOrigins: ['https://myapp.com'],
       },
     },
     responses: [
@@ -154,7 +221,6 @@ export const apiEndpoints: APIEndpoint[] = [
           data: {
             id: 'project-id',
             name: 'my-app',
-            jwtSecret: 'generated_jwt_secret',
             userTableName: 'project_abc123_users',
           },
           message: 'Project created successfully',
@@ -166,11 +232,11 @@ export const apiEndpoints: APIEndpoint[] = [
     method: 'GET',
     path: '/api/admin/projects/:id',
     title: 'Get Project',
-    description: 'Get details of a specific project',
+    description: 'Get details of a specific project. jwtSecret is left out for every role. super_admin and admin read it with POST /api/admin/projects/:id/jwt-secret/reveal',
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -183,7 +249,6 @@ export const apiEndpoints: APIEndpoint[] = [
             name: 'my-app',
             description: 'My Application',
             environment: 'production',
-            jwtSecret: 'jwt_secret',
             enabled: true,
           },
         },
@@ -198,7 +263,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Projects',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -784,7 +849,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Admin Users',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -814,7 +879,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Admin Users',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     requestBody: {
       type: 'application/json',
@@ -858,7 +923,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Project Users',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     responses: [
       {
@@ -889,7 +954,7 @@ export const apiEndpoints: APIEndpoint[] = [
     category: 'Project Users',
     authentication: 'Admin Session',
     headers: {
-      'X-Admin-Session': 'your_session_token',
+      'Authorization': 'Bearer aat_your_api_token',
     },
     requestBody: {
       type: 'application/json',
@@ -928,7 +993,7 @@ export const apiEndpoints: APIEndpoint[] = [
     method: 'GET',
     path: '/api/auth/:projectId/oauth/:provider',
     title: 'Get OAuth Authorization URL',
-    description: 'Get the OAuth authorization URL for a provider',
+    description: 'Start a sign-in with a provider. The answer sets the cookie oauth_session, and the callback needs it back. An app on another domain calls both from its server.',
     category: 'OAuth',
     authentication: 'None',
     responses: [
@@ -949,7 +1014,7 @@ export const apiEndpoints: APIEndpoint[] = [
     method: 'GET',
     path: '/api/auth/:projectId/oauth/:provider/callback',
     title: 'OAuth Callback',
-    description: 'Handle OAuth provider callback',
+    description: 'Finish a sign-in with a provider: code, state and redirect_uri in the query, and the cookie oauth_session of the first step',
     category: 'OAuth',
     authentication: 'None',
     responses: [

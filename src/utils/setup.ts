@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS projects (
     -- Site URL configuration
     site_url TEXT,
     redirect_urls TEXT, -- JSON array string
+    web_origins TEXT, -- JSON array string
 
     -- Timestamps
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -279,6 +280,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_user
 CREATE INDEX IF NOT EXISTS idx_audit_logs_admin
     ON audit_logs(admin_user_id, created_at) WHERE admin_user_id IS NOT NULL;
 
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
+
 -- ============================================================
 -- ADMIN USERS TABLE
 -- ============================================================
@@ -303,6 +306,9 @@ CREATE TABLE IF NOT EXISTS admin_users (
     mfa_enabled INTEGER DEFAULT 0,
     mfa_secret TEXT,
 
+    -- The Google account of the admin (Google's "sub")
+    google_sub TEXT,
+
     -- Timestamps
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -311,6 +317,8 @@ CREATE TABLE IF NOT EXISTS admin_users (
 
 CREATE INDEX IF NOT EXISTS idx_admin_users_email ON admin_users(email);
 CREATE INDEX IF NOT EXISTS idx_admin_users_enabled ON admin_users(enabled) WHERE enabled = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_users_google_sub
+    ON admin_users(google_sub) WHERE google_sub IS NOT NULL;
 
 -- ============================================================
 -- ADMIN SESSIONS TABLE
@@ -595,6 +603,37 @@ CREATE TABLE IF NOT EXISTS used_authorization_codes (
 
 CREATE INDEX IF NOT EXISTS idx_used_authorization_codes_used_at
     ON used_authorization_codes(used_at);
+
+-- Tokens that let the CLI and other tools call the admin API without a browser session.
+-- Only the hash of a token is kept. A token limited to a project goes away with that project:
+-- clearing project_id instead would turn it into a token for every project.
+CREATE TABLE IF NOT EXISTS admin_api_tokens (
+    id TEXT PRIMARY KEY,
+    admin_user_id TEXT NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    scope TEXT NOT NULL CHECK (scope IN ('read', 'write')),
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_api_tokens_admin ON admin_api_tokens(admin_user_id);
+
+-- One-time codes that sign the CLI in. An admin approves in the browser, and the CLI trades the code for
+-- a token within a few minutes. Only the hash of a code is kept, and a code goes away when it is used.
+CREATE TABLE IF NOT EXISTS admin_cli_codes (
+    code_hash TEXT PRIMARY KEY,
+    admin_user_id TEXT NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    challenge TEXT NOT NULL,
+    name TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK (scope IN ('read', 'write')),
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    expires_in_days INTEGER NOT NULL,
+    expires_at TEXT NOT NULL
+);
 `;
 
 export async function initializeDatabase(env: Env): Promise<void> {

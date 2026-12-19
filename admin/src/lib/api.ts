@@ -1,4 +1,5 @@
 // API client for auth service
+import type { ApiToken, NewApiToken } from './api-tokens';
 
 const API_BASE = '/api';
 
@@ -7,6 +8,8 @@ interface ApiResponse<T> {
   data?: T;
   error?: string;
   message?: string;
+  /** How many there are in all, where the answer is one page of a list. */
+  total?: number;
 }
 
 class ApiClient {
@@ -51,9 +54,9 @@ class ApiClient {
     const data = await response.json();
 
     if (!response.ok) {
-      // Handle authentication errors (401, 403) or session-related errors
-      if (response.status === 401 || response.status === 403 ||
-          (data.error && (data.error.includes('session') || data.error.includes('Invalid session')))) {
+      // Sign out when the session is gone. A 403 for a missing role keeps the session: the admin is
+      // signed in and may do other things.
+      if (response.status === 401 || data.error === 'Invalid CSRF token') {
         this.handleAuthError();
       }
       throw new Error(data.error || 'Request failed');
@@ -63,6 +66,19 @@ class ApiClient {
   }
 
   // Admin Auth
+  async getLoginOptions() {
+    return this.request<{ google: boolean; password: boolean }>('/admin/login-options');
+  }
+
+  async whoami() {
+    return this.request<{ admin: any }>('/admin/whoami');
+  }
+
+  /** Let the CLI in. The answer is a one-time code that the CLI trades for its token. */
+  async approveCli(request: { name: string; scope: 'read' | 'write'; projectId?: string; expiresInDays: number; challenge: string }) {
+    return this.request<{ code: string }>('/admin/cli/approve', { method: 'POST', body: JSON.stringify(request) });
+  }
+
   async login(email: string, password: string) {
     return this.request<{ admin: any; csrfToken?: string }>(
       '/admin/login',
@@ -80,6 +96,24 @@ class ApiClient {
       // Ignore errors during logout (session may already be invalid)
       console.log('Logout request failed, clearing session anyway');
     }
+  }
+
+  // API tokens
+  async getApiTokens() {
+    return this.request<ApiToken[]>('/admin/tokens');
+  }
+
+  async createApiToken(data: NewApiToken) {
+    return this.request<ApiToken & { token: string }>('/admin/tokens', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async revokeApiToken(id: string) {
+    return this.request<void>(`/admin/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   }
 
   // Projects
@@ -113,14 +147,21 @@ class ApiClient {
   async updateProject(id: string, data: Partial<{
     name: string;
     description: string;
-    jwtExpiryMinutes: number;
+    jwtExpirySeconds: number;
     enabled: boolean;
-    siteUrl: string;
-    redirectUrls: string[];
+    siteUrl: string | null;
+    redirectUrls: string[] | null;
+    webOrigins: string[] | null;
   }>) {
     return this.request<any>(`/admin/projects/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    });
+  }
+
+  async revealJwtSecret(id: string) {
+    return this.request<{ jwtSecret: string }>(`/admin/projects/${id}/jwt-secret/reveal`, {
+      method: 'POST',
     });
   }
 
@@ -143,6 +184,10 @@ class ApiClient {
 
     const query = params.toString();
     return this.request<any[]>(`/admin/projects/${projectId}/users${query ? `?${query}` : ''}`);
+  }
+
+  async getProjectUser(projectId: string, userId: string) {
+    return this.request<any>(`/admin/projects/${projectId}/users/${userId}`);
   }
 
   async createProjectUser(projectId: string, data: {
@@ -219,7 +264,7 @@ class ApiClient {
 
   async createAdminUser(data: {
     email: string;
-    password: string;
+    password?: string;
     displayName: string;
     role: string;
   }) {

@@ -1,0 +1,24 @@
+# Auth
+
+> An Auth0-like sign-in service that you run in your own Cloudflare account, with a D1 database. Each app gets a project with its own users, token secret, emails and settings.
+
+Apps call it over HTTP at `/api/auth/:projectId/*`. It is a service to deploy, so there is no package to import. `authctl` is its command line, and the `auth-service` skill teaches a coding agent to add sign-in with it.
+
+People sign in with email and password, Google, GitHub, Microsoft or Apple. There is no sign-in by magic link or one-time code.
+
+## Add sign-in to an app
+
+- [The auth-service skill](https://raw.githubusercontent.com/AssafMashiah/auth/main/skills/auth-service/SKILL.md): start here. The steps to add sign-in to an app, and to run the service
+- [authctl](https://raw.githubusercontent.com/AssafMashiah/auth/main/cli/README.md): how to install the command line, connect an app, and install the skill
+- [MCP server](https://raw.githubusercontent.com/AssafMashiah/auth/main/docs/MCP.md): connect an agent to the service directly
+
+## API
+
+- [API reference](https://raw.githubusercontent.com/AssafMashiah/auth/main/docs/llms.md): the routes, with request and response examples
+- [The same reference on this site](https://buildingis.art/auth/llms-full.txt): a copy from the last time the site was published
+
+## Run the service
+
+- [Deploy your own](https://raw.githubusercontent.com/AssafMashiah/auth/main/README.md): what it does, how to deploy it and how to work on it
+- [Create the first admin](https://raw.githubusercontent.com/AssafMashiah/auth/main/docs/SECURITY-BOOTSTRAP.md): an address that works once
+- [Google sign-in for admins](https://raw.githubusercontent.com/AssafMashiah/auth/main/docs/ADMIN-GOOGLE-LOGIN.md): how admins sign in without a password

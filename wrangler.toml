@@ -6,7 +6,12 @@ compatibility_flags = [ "nodejs_compat" ]
 
 # Cloudflare Routes - Configure these for your domain
 routes = [
-  { pattern = "auth.buildingis.art", zone_name = "buildingis.art", custom_domain = true }
+  { pattern = "auth.buildingis.art", zone_name = "buildingis.art", custom_domain = true },
+  # The public page. These run in front of the site at buildingis.art, for this one path.
+  { pattern = "buildingis.art/auth", zone_name = "buildingis.art" },
+  { pattern = "buildingis.art/auth/*", zone_name = "buildingis.art" },
+  { pattern = "www.buildingis.art/auth", zone_name = "buildingis.art" },
+  { pattern = "www.buildingis.art/auth/*", zone_name = "buildingis.art" }
 ]
 
 # Serve admin UI static files
@@ -72,13 +77,22 @@ name = "EMAIL"
 #
 
 [vars]
+# Google login for the admin manager. Setup: docs/ADMIN-GOOGLE-LOGIN.md
+# The client secret is a secret and never a var:
+#     wrangler secret put ADMIN_GOOGLE_CLIENT_SECRET
+ADMIN_GOOGLE_CLIENT_ID = "592324351186-fpmba873j2gkncud195hmimt99gle9t5.apps.googleusercontent.com"
+# "off" closes password login for admins. Set it only after a Google sign-in has worked here.
+# The secret ADMIN_PASSWORD_SERVICE_ACCOUNTS names the admins that apps sign in as. They keep their password:
+#     wrangler secret put ADMIN_PASSWORD_SERVICE_ACCOUNTS
+ADMIN_PASSWORD_LOGIN = "off"
 # Approved Sharp Thought client origins (comma-separated, exact-match).
 # These are the only origins permitted to call /api/auth/* with credentials.
 # ADMIN_DOMAIN is intentionally not pinned here - it is per-environment and
 # stays in [env.production]/[env.dev] blocks (or as a secret).
 CLIENT_ORIGINS = "https://service.sharpthought.app,https://web.sharpthought.app,https://admin.sharpthought.app,https://www.sharpthought.app"
 # Native Sign in with Apple: identity-token audiences (bundle ids) per project.
-APPLE_AUDIENCES = '{"marginalia":["app.sharpthought.journal"],"calisthenics_care":["app.sharpthought.health"]}'
+SHARP_THOUGHT_EMAIL_FROM = "no-reply@sharpthought.app"
+APPLE_AUDIENCES = '{"marginalia":["app.sharpthought.journal","app.sharpthought.journal.web"],"calisthenics_care":["app.sharpthought.health"]}'
 # Sign in with Apple: the credential the service needs to end a grant at Apple.
 # - APPLE_CLIENT_ID: the Services ID of the app (its bundle id). One value, or a JSON map of
 #   project id to Services ID when the worker serves more than one app.

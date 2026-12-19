@@ -2,13 +2,26 @@
 
 ## Project Overview
 
-This is a Cloudflare Workers-based authentication service with multi-project support. It provides user authentication, OAuth integration (Google, GitHub, Microsoft), email services (SendGrid), and admin dashboard.
+This is a Cloudflare Workers-based authentication service with multi-project
+support. It provides user authentication, OAuth integration (Google, GitHub,
+Microsoft), email services (SendGrid), and admin dashboard.
+
+## Protected Branches
+
+NEVER delete `main` or `dev`, locally or on GitHub. They deploy the environments:
+
+- `main` deploys production
+- `dev` deploys the dev environment
+
+Leave both out of every branch cleanup, even when one is fully merged into the
+other or has no commits of its own.
 
 ## TDD (Test-Driven Development) Workflow
 
 All new features and bug fixes MUST follow this workflow:
 
-1. **Write the test first** - Create a failing test that describes the expected behavior
+1. **Write the test first** - Create a failing test that describes the expected
+   behavior
 2. **Run the test** - Verify it fails
 3. **Implement the feature** - Write the minimum code to make the test pass
 4. **Refactor** - Improve code while keeping tests passing
@@ -25,7 +38,7 @@ All new features and bug fixes MUST follow this workflow:
 
 ### Test File Organization
 
-```
+```text
 test/
 ├── services/
 │   ├── auth-service.test.ts
@@ -115,10 +128,12 @@ npm test -- test/utils/helpers.test.ts
 ## CI/CD Requirements
 
 All tests MUST pass before code can be merged. This includes:
+
 - Unit tests pass
 - Coverage meets or exceeds current levels
 - No TypeScript errors (`npm run type-check`)
 
 ## Integration Testing
 
-For external integrations (Google OAuth, SendGrid, etc.), use mocks in unit tests. End-to-end tests can use test credentials stored in environment variables.
+For external integrations (Google OAuth, SendGrid, etc.), use mocks in unit
+tests. End-to-end tests can use test credentials stored in environment variables.

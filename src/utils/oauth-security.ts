@@ -19,8 +19,12 @@ export function generateOAuthState(): string {
 
 export async function generatePkcePair(): Promise<{ codeVerifier: string; codeChallenge: string }> {
   const codeVerifier = generateOAuthState();
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier));
-  return { codeVerifier, codeChallenge: base64url(new Uint8Array(digest)) };
+  return { codeVerifier, codeChallenge: await pkceChallenge(codeVerifier) };
+}
+
+/** The S256 challenge of a verifier. */
+export async function pkceChallenge(codeVerifier: string): Promise<string> {
+  return base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier))));
 }
 
 /**

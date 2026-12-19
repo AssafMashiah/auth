@@ -63,6 +63,17 @@ describe('EmailService public methods - projectId param', () => {
     });
   });
 
+  it('limits the Sharp Thought sender to its own account mail', async () => {
+    env.SHARP_THOUGHT_EMAIL_FROM = 'no-reply@sharpthought.app';
+    await emailService.sendConfirmationEmail(env, 'u@e.com', 'Sharp Thought', 'https://x', 'marginalia');
+    await emailService.sendPasswordResetEmail(env, 'u@e.com', 'https://x', 'Sharp Thought', 'marginalia');
+    await emailService.sendPasswordResetEmail(env, 'u@e.com', 'https://x', 'Other', 'other');
+    for (const [message] of providerSend.mock.calls.slice(0, 2)) {
+      expect(message).toMatchObject({ from: env.SHARP_THOUGHT_EMAIL_FROM, fromName: 'Sharp Thought' });
+    }
+    expect(providerSend.mock.calls[2][0]).toMatchObject({ from: 'a@b.com', fromName: 'n' });
+  });
+
   it('sendConfirmationEmail forwards the projectId argument', async () => {
     await emailService.sendConfirmationEmail(env, 'u@e.com', 'P', 'https://x', 'pid-1');
     expect(getTemplate.mock.calls[0][0]).toBe('pid-1');

@@ -1,13 +1,14 @@
 import type { AdminUser, Env } from '../types';
 import { generateSessionToken, hashPassword, hashToken } from '../utils/crypto';
 import { AuthorizationError, ConflictError } from '../utils/errors';
+import { NO_PASSWORD } from './admin-auth-service';
 
 const BOOTSTRAP_TOKEN_ID = 'initial-super-admin';
 
 export interface BootstrapAdminData {
   token: string;
   email: string;
-  password: string;
+  password?: string; // Left out when password login is switched off
   displayName: string;
 }
 
@@ -85,7 +86,7 @@ export class AdminBootstrapService {
       throw new ConflictError('Initial super admin setup has already been completed');
     }
 
-    const passwordHash = await hashPassword(data.password);
+    const passwordHash = data.password ? await hashPassword(data.password) : NO_PASSWORD;
     await env.DB.prepare(`
       INSERT INTO admin_users (email, password_hash, display_name, role, enabled, mfa_enabled)
       VALUES (?, ?, ?, 'super_admin', 1, 0)

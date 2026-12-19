@@ -75,6 +75,10 @@ export class EmailService {
     subject: string,
     projectId?: string
   ): Promise<void> {
+    const sharpSender = projectId === 'marginalia' ? env.SHARP_THOUGHT_EMAIL_FROM : undefined;
+    if (sharpSender) {
+      templateData = { ...templateData, project_name: 'Sharp Thought', app_name: 'Sharp Thought' };
+    }
     const db = env.DB;
     const providerService = new EmailProviderService(db);
     const templateService = new EmailTemplateService(db);
@@ -122,8 +126,8 @@ export class EmailService {
     const emailProvider = ProviderFactory.create(provider.provider, this.buildProviderConfig(provider, env));
     await emailProvider.send({
       to,
-      from: provider.fromEmail,
-      fromName: provider.fromName,
+      from: sharpSender || provider.fromEmail,
+      fromName: sharpSender ? 'Sharp Thought' : provider.fromName,
       subject: renderedSubject,
       html,
       text,
@@ -177,7 +181,8 @@ export class EmailService {
     const text = template.bodyText ? this.renderTemplate(template.bodyText, templateData) : undefined;
     const renderedSubject = this.renderTemplate(template.subject, templateData);
 
-    const fromEmail = (env as any).EMAIL_FROM as string | undefined ?? this.defaultFromEmail;
+    const fromEmail = (projectId === 'marginalia' && env.SHARP_THOUGHT_EMAIL_FROM)
+      || (env as any).EMAIL_FROM || this.defaultFromEmail;
     const fromName = (templateData.project_name as string) || (templateData.app_name as string) || undefined;
 
     const provider = ProviderFactory.create('cloudflare_binding', {

@@ -1,3 +1,39 @@
+# Cloudflare Auth Service API
+
+## Admin credentials
+
+Every `/api/admin/*` route takes one of two credentials:
+
+- **API token**, for scripts, the CLI and agents: `Authorization: Bearer aat_...`. Create one with
+  `POST /api/admin/tokens` from a signed-in admin session, with a `name`, a `scope` (`read` or `write`), an optional
+  `projectId` and an optional `expiresInDays` (90 by default, 365 at most). The value is shown once.
+- **Browser session**, for the admin UI: the `admin_session` cookie from Google sign-in
+  (`GET /api/admin/google/start`) or `POST /api/admin/login`. Every write also sends the value of the `admin_csrf`
+  cookie in the `X-CSRF-Token` header.
+
+A token never does more than the current role of its owner. A token with a `projectId` works on that project only, and
+cannot delete it. These actions need a browser session: creating tokens, approving the CLI, revoking other tokens,
+changing admins, and `POST /api/admin/projects/:id/jwt-secret/reveal` (`super_admin` and `admin`).
+
+Answers never carry secrets. Projects come without `jwtSecret`, OAuth providers answer `hasClientSecret`, and the
+secret settings of an email provider read `********`. Sending `********` back in an update keeps the stored value.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/admin/login-options` | Which of Google and password login are open. Needs no credential |
+| `GET /api/admin/whoami` | The admin and token behind the call |
+| `GET /api/admin/tokens` | Your tokens, or all of them for a super admin |
+| `POST /api/admin/tokens` | Create a token |
+| `DELETE /api/admin/tokens/current` | End the token used for the call |
+| `DELETE /api/admin/tokens/:id` | Browser session only. End another token |
+| `POST /api/admin/cli/approve` | Browser session only. Approve a CLI sign-in and get a one-time code |
+| `POST /api/admin/cli/token` | No credential. Trade `code` and `verifier` for a token, within five minutes |
+
+## MCP
+
+Agents can use the service through MCP at `/mcp`, with the same API token. See [MCP.md](MCP.md).
+
+## Endpoints
 
 ----------------------------------------
 TITLE: Trigger Password Reset
@@ -43,19 +79,19 @@ if (result.success) {
 
 ----------------------------------------
 TITLE: Retrieve Audit Logs
-DESCRIPTION: Fetch audit logs via Admin API. Supports filtering by project, event type, and pagination.
+DESCRIPTION: Fetch audit logs via Admin API. Newest first. Filters by project, event type and time. To follow the log, ask again with the time of the last entry and skip the ids you have.
 ```typescript
 // GET /api/admin/audit-logs
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 const params = new URLSearchParams({
   projectId: 'optional-project-id',
   eventType: 'user_login', // optional
-  limit: '50',
-  offset: '0'
+  since: '2026-01-31T12:00:00Z', // optional, from this time on
+  limit: '50'
 });
 
 const response = await fetch(`https://your-worker.com/api/admin/audit-logs?${params}`, {
-  headers: { 'X-Admin-Session': sessionToken }
+  headers: { Authorization: `Bearer ${adminApiToken}` }
 });
 
 const { data } = await response.json();
@@ -81,12 +117,12 @@ TITLE: Update User via Admin API
 DESCRIPTION: Admin endpoint to update user details, verify email/phone, or ban users.
 ```typescript
 // PUT /api/admin/projects/:projectId/users/:userId
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 const response = await fetch('https://your-worker.com/api/admin/projects/PROJECT_ID/users/USER_ID', {
   method: 'PUT',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     displayName: 'New Name',
@@ -107,13 +143,13 @@ TITLE: Configure Global Rate Limits
 DESCRIPTION: Set default rate limits for all projects via System Settings.
 ```typescript
 // PUT /api/admin/settings
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 // NOTE: This sets GLOBAL defaults. Per-endpoint configuration is [NOT EXPOSED VIA API].
 const response = await fetch('https://your-worker.com/api/admin/settings', {
   method: 'PUT',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     defaultRateLimitWindow: 60, // seconds
@@ -128,12 +164,12 @@ TITLE: Configure OAuth Provider
 DESCRIPTION: Enable an OAuth provider (Google, GitHub, Microsoft, Apple) for a specific project.
 ```typescript
 // POST /api/admin/projects/:projectId/oauth
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 const response = await fetch('https://your-worker.com/api/admin/projects/PROJECT_ID/oauth', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     providerName: 'google', // google, github, microsoft, apple, custom
@@ -148,40 +184,39 @@ const response = await fetch('https://your-worker.com/api/admin/projects/PROJECT
 
 ----------------------------------------
 TITLE: Get OAuth Authorization URL
-DESCRIPTION: Start the OAuth flow by fetching the provider's redirect URL.
+DESCRIPTION: Start a sign-in with a provider. Do it on the server of the app: the cookie of the answer belongs to the domain of the service, and a browser drops it for an app on another domain.
 ```typescript
 // GET /api/auth/:projectId/oauth/:provider
-const params = new URLSearchParams({
-  redirect_uri: 'https://your-app.com/callback',
-  state: 'random-secure-string'
-});
+// redirect_uri has to be one of the redirectUrls of the project, to the letter.
+const params = new URLSearchParams({ redirect_uri: 'https://your-app.com/auth/callback' });
 
 const response = await fetch(`https://your-worker.com/api/auth/PROJECT_ID/oauth/google?${params}`);
 const { data } = await response.json();
+// data: { authUrl, state }
 
-// Redirect the user's browser to this URL
-// window.location.href = data.authUrl;
+// Keep both for this browser, in a cookie of the app that scripts cannot read. They work for ten minutes.
+const browserSession = response.headers.getSetCookie().find(line => line.startsWith('oauth_session='))?.split(';')[0];
+// Then redirect the browser to data.authUrl.
 ```
 ----------------------------------------
 
 ----------------------------------------
 TITLE: Handle OAuth Callback
-DESCRIPTION: Exchange the provider's code for access/refresh tokens.
+DESCRIPTION: Exchange the code of the provider for tokens. First check that the state in the address is the one you kept.
 ```typescript
 // GET /api/auth/:projectId/oauth/:provider/callback
 const params = new URLSearchParams({
   code: 'CODE_FROM_PROVIDER',
-  redirect_uri: 'https://your-app.com/callback' // Must match the one used in step 1
+  state: 'STATE_FROM_STEP_1',
+  redirect_uri: 'https://your-app.com/auth/callback' // The same as in step 1
 });
 
-const response = await fetch(`https://your-worker.com/api/auth/PROJECT_ID/oauth/google/callback?${params}`);
+const response = await fetch(`https://your-worker.com/api/auth/PROJECT_ID/oauth/google/callback?${params}`, {
+  headers: { Cookie: browserSession } // oauth_session=... from step 1
+});
 const { data } = await response.json();
 
-// data: {
-//   user: { id, email, ... },
-//   accessToken: "...",
-//   refreshToken: "..."
-// }
+// data: { user: { id, email, ... }, accessToken: "...", refreshToken: "...", accountCreated: true }
 ```
 ----------------------------------------
 
@@ -222,12 +257,12 @@ TITLE: Configure Email Provider
 DESCRIPTION: Configure SendGrid or other providers for sending system emails.
 ```typescript
 // POST /api/admin/email-providers
-// Headers: { 'X-Admin-Session': '...' }
+// Headers: { Authorization: 'Bearer aat_...' }
 const response = await fetch('https://your-worker.com/api/admin/email-providers', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     name: 'Primary SendGrid',
@@ -254,13 +289,39 @@ const response = await fetch('https://your-worker.com/api/admin/email-templates/
   method: 'PUT',
   headers: {
     'Content-Type': 'application/json',
-    'X-Admin-Session': sessionToken
+    Authorization: `Bearer ${adminApiToken}`
   },
   body: JSON.stringify({
     subject: 'Confirm your account for {{project_name}}',
     bodyHtml: '<h1>Welcome!</h1><p>Click here: <a href="{{confirmation_url}}">Confirm Email</a></p>',
     bodyText: 'Welcome! Confirm here: {{confirmation_url}}'
   })
+});
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Send Yourself a Test Email
+DESCRIPTION: Send one template of a project with made-up values. It always goes to the admin behind the token.
+```typescript
+// POST /api/admin/projects/:projectId/email-templates/:type/test
+const response = await fetch('https://your-worker.com/api/admin/projects/PROJECT_ID/email-templates/welcome/test', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${adminApiToken}` }
+});
+// { success: true, data: { to: 'you@example.com', type: 'welcome' } }, or 502 with the reason
+```
+----------------------------------------
+
+----------------------------------------
+TITLE: Let a Web App Call the Service
+DESCRIPTION: A browser may call /api/auth/:projectId only from an address the project knows. The list replaces the one before.
+```typescript
+// PUT /api/admin/projects/:projectId
+await fetch('https://your-worker.com/api/admin/projects/PROJECT_ID', {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminApiToken}` },
+  body: JSON.stringify({ webOrigins: ['https://my.app', 'http://localhost:3000'] }) // no path, https or localhost
 });
 ```
 ----------------------------------------
@@ -316,6 +377,8 @@ DESCRIPTION: High-level system architecture overview.
  * Token model:
  *   accessToken  — short-lived JWT (default: 1h), signed with project JWT secret
  *   refreshToken — long-lived opaque token stored in D1, rotated on use
+ *                  A token that was just rotated works for 120 seconds more, so a lost answer
+ *                  does not sign the user out. Ending a session ends that window too.
  *
  * Eventual consistency gotcha:
  *   D1 writes are not immediately visible on subsequent reads in the same request.
@@ -461,3 +524,5 @@ const result = await response.json();
 // result: { success: true, message: 'The account is deleted' }
 ```
 ----------------------------------------
+
+<!-- markdownlint-configure-file {"MD013": false, "MD031": false} -->

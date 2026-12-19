@@ -26,15 +26,21 @@ migrations_dir = "migrations"
 [[send_email]]
 name = "EMAIL"
 
-# Secrets (set these via wrangler secret put <SECRET_NAME> --env dev)
+# Secrets (set these via npx wrangler secret put <SECRET_NAME> --config wrangler.dev.toml)
 # Same secrets needed as production but with different values for dev.
 #
 # - APPLE_PRIVATE_KEY: the Apple .p8 private key, the secret that signs the client secret Apple
 #   expects. It never enters this file.
-#   Set with: wrangler secret put APPLE_PRIVATE_KEY --env dev
+#   Set with: npx wrangler secret put APPLE_PRIVATE_KEY --config wrangler.dev.toml
 
 [vars]
 CLIENT_ORIGINS = "https://service.sharpthought.app,https://web.sharpthought.app,https://admin.sharpthought.app,https://www.sharpthought.app"
+# Google login for the admin manager. Setup: docs/ADMIN-GOOGLE-LOGIN.md
+# The client secret is a secret and never a var:
+#     npx wrangler secret put ADMIN_GOOGLE_CLIENT_SECRET --config wrangler.dev.toml
+ADMIN_GOOGLE_CLIENT_ID = "592324351186-fpmba873j2gkncud195hmimt99gle9t5.apps.googleusercontent.com"
+# "off" closes password login for admins. Set it only after a Google sign-in has worked here.
+ADMIN_PASSWORD_LOGIN = "on"
 # Native Sign in with Apple: identity-token audiences (bundle ids) per project.
 # The same list the production worker uses, so the dev environment is not left behind.
 APPLE_AUDIENCES = '{"marginalia":["app.sharpthought.journal"],"calisthenics_care":["app.sharpthought.health"]}'
@@ -44,7 +50,7 @@ APPLE_AUDIENCES = '{"marginalia":["app.sharpthought.journal"],"calisthenics_care
 # - APPLE_TEAM_ID: the Apple developer team id; the "iss" of the client secret.
 # - APPLE_KEY_ID: the id of the .p8 key; the "kid" of the client secret.
 # - APPLE_PRIVATE_KEY: the .p8 private key itself, a secret and never a var:
-#     wrangler secret put APPLE_PRIVATE_KEY --env dev
+#     npx wrangler secret put APPLE_PRIVATE_KEY --config wrangler.dev.toml
 #   Without these the Apple sign-in keeps working and the grant at Apple stays not_configured.
 APPLE_CLIENT_ID = ""
 APPLE_TEAM_ID = ""

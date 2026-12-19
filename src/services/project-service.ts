@@ -7,6 +7,23 @@ import { generateProjectIdFromName, generateUserTableName, sanitizeTableName } f
 import { NotFoundError, ConflictError } from '../utils/errors';
 import { auditService } from './audit-service';
 
+/** The columns that hold a list, stored as a JSON array. */
+const LISTS = ['redirectUrls', 'webOrigins'] as const;
+
+/** A stored project with its lists as arrays. A list that cannot be read counts as empty. */
+function withLists(row: object): Project {
+  const project = { ...row } as any;
+  for (const name of LISTS) {
+    if (typeof project[name] !== 'string') continue;
+    try {
+      project[name] = project[name] ? JSON.parse(project[name]) : null;
+    } catch {
+      project[name] = null;
+    }
+  }
+  return project as Project;
+}
+
 /**
  * Project Service - Manages projects and dynamic user tables
  */
@@ -59,6 +76,9 @@ export class ProjectService {
       jwtAlgorithm: 'HS256',
       jwtExpirySeconds: data.jwtExpirySeconds || 3600,
       refreshTokenExpirySeconds: data.refreshTokenExpirySeconds || 604800,
+      siteUrl: data.siteUrl || null,
+      redirectUrls: data.redirectUrls?.length ? JSON.stringify(data.redirectUrls) : null,
+      webOrigins: data.webOrigins?.length ? JSON.stringify(data.webOrigins) : null,
       enabled: true,
       userTableName: '', // Will update after creating table
       createdBy: adminUserId || null,
@@ -80,7 +100,7 @@ export class ProjectService {
       throw new Error('Failed to create project');
     }
 
-    const project = result as unknown as Project;
+    const project = withLists(result);
 
     // Generate user table name
     const userTableName = generateUserTableName(project.id);
@@ -109,7 +129,7 @@ export class ProjectService {
         eventData: { userTableName, name: project.name },
       });
 
-      return { ...project, userTableName };
+      return (await this.getProject(env, project.id))!;
     } catch (error) {
       // Rollback: Delete project if user table creation failed
       await db.delete(projects).where(eq(projects.id, project.id));
@@ -206,17 +226,16 @@ export class ProjectService {
 
     if (!project) return null;
 
-    // Parse redirectUrls from JSON string to array
-    const result = project as any;
-    if (result.redirectUrls && typeof result.redirectUrls === 'string') {
-      try {
-        result.redirectUrls = JSON.parse(result.redirectUrls);
-      } catch {
-        result.redirectUrls = null;
-      }
-    }
+    return withLists(project);
+  }
 
-    return result as Project;
+  /**
+   * Whether a web address may call the sign-in routes of this project. Asked on every browser request from
+   * an address that the Worker does not know, so it reads one column of one row.
+   */
+  async allowsOrigin(env: Env, projectId: string, origin: string): Promise<boolean> {
+    const row = await env.DB.prepare('SELECT web_origins FROM projects WHERE id = ?').bind(projectId).first<{ web_origins: string | null }>();
+    return (withLists({ webOrigins: row?.web_origins ?? null }).webOrigins as unknown as string[] | null)?.includes(origin) ?? false;
   }
 
   /**
@@ -246,17 +265,7 @@ export class ProjectService {
 
     if (!project) return null;
 
-    // Parse redirectUrls from JSON string to array
-    const result = project as any;
-    if (result.redirectUrls && typeof result.redirectUrls === 'string') {
-      try {
-        result.redirectUrls = JSON.parse(result.redirectUrls);
-      } catch {
-        result.redirectUrls = null;
-      }
-    }
-
-    return result as Project;
+    return withLists(project);
   }
 
   /**
@@ -280,19 +289,7 @@ export class ProjectService {
     // Apply filters (simplified - would need proper query building)
     const results = await query.all();
 
-    let filtered = results as unknown as Project[];
-
-    // Parse redirectUrls for all projects
-    filtered = filtered.map(p => {
-      if (p.redirectUrls && typeof p.redirectUrls === 'string') {
-        try {
-          (p as any).redirectUrls = JSON.parse(p.redirectUrls as any);
-        } catch {
-          (p as any).redirectUrls = null;
-        }
-      }
-      return p;
-    });
+    let filtered = results.map(withLists);
 
     if (filters?.environment) {
       filtered = filtered.filter(p => p.environment === filters.environment);
@@ -334,12 +331,10 @@ export class ProjectService {
       throw new NotFoundError('Project not found');
     }
 
-    // Convert redirectUrls array to JSON string for storage
+    // The lists are stored as JSON
     const updateData: any = { ...data };
-    if (data.redirectUrls !== undefined) {
-      updateData.redirectUrls = Array.isArray(data.redirectUrls)
-        ? JSON.stringify(data.redirectUrls)
-        : data.redirectUrls;
+    for (const name of LISTS) {
+      if (Array.isArray(updateData[name])) updateData[name] = JSON.stringify(updateData[name]);
     }
 
     // Update project.
@@ -360,16 +355,17 @@ export class ProjectService {
       throw new NotFoundError('Project not found');
     }
 
-    // Log audit event
+    // Log audit event. A rotated secret is named but never written down.
+    const changes = data.jwtSecret === undefined ? data : { ...data, jwtSecret: '[rotated]' };
     await auditService.logEvent(env, {
       projectId,
       eventType: 'project_updated',
       eventStatus: 'success',
       adminUserId,
-      eventData: { changes: data },
+      eventData: { changes },
     });
 
-    return updated as unknown as Project;
+    return withLists(updated);
   }
 
   /**

@@ -5,6 +5,16 @@ import { ValidationError } from './errors';
 // PROJECT VALIDATION
 // ============================================================
 
+/** The address of a web app as a browser sends it: scheme, host and port. Plain http only on this computer. */
+const webOrigin = z.string().refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  return url.origin === value && !value.includes('*') && (url.protocol === 'https:' || (url.protocol === 'http:' && local));
+}, 'Each web origin is a full address without a path, such as https://app.example.com');
+
+const webOrigins = z.array(webOrigin).max(50).describe('Web addresses whose pages may call the sign-in routes of the project');
+
 export const createProjectSchema = z.object({
   name: z.string()
     .min(3, 'Name must be at least 3 characters')
@@ -23,6 +33,7 @@ export const createProjectSchema = z.object({
   redirectUrls: z.array(
     z.string().url('Each redirect URL must be a valid URL')
   ).optional(),
+  webOrigins: webOrigins.optional(),
 });
 
 export const updateProjectSchema = z.object({
@@ -31,18 +42,20 @@ export const updateProjectSchema = z.object({
     .max(50)
     .regex(/^[a-zA-Z0-9_ -]+$/, 'Name can only contain alphanumeric characters, hyphens, underscores, and spaces')
     .optional(),
-  description: z.string().optional(),
+  description: z.string().nullable().optional(),
   enabled: z.boolean().optional(),
   jwtExpirySeconds: z.number().int().min(60).max(86400).optional(),
   refreshTokenExpirySeconds: z.number().int().min(3600).max(2592000).optional(),
   // Site URL for generating email callback links
   siteUrl: z.string()
     .url('Site URL must be a valid URL with protocol')
+    .nullable()
     .optional(),
   // Allowed redirect URLs
   redirectUrls: z.array(
     z.string().url('Each redirect URL must be a valid URL')
-  ).optional(),
+  ).nullable().optional(),
+  webOrigins: webOrigins.nullable().optional(),
 });
 
 // ============================================================
@@ -87,6 +100,12 @@ export const registerSchema = z.object({
     .regex(/[0-9]/, 'Password must contain at least one number'),
   displayName: z.string().min(1).max(100).optional(),
   deviceName: z.string().min(1).max(120).optional(),
+  firstName: z.string().trim().max(100).optional(),
+  lastName: z.string().trim().max(100).optional(),
+}).transform(({ firstName, lastName, ...data }) => {
+  const name = [firstName, lastName].filter(Boolean).join(' ');
+  if (!data.displayName && name) data.displayName = Array.from(name).slice(0, 100).join('').trimEnd();
+  return data;
 });
 
 export const loginSchema = z.object({
@@ -141,10 +160,25 @@ export const completeAdminBootstrapSchema = z.object({
 });
 
 export const updateAdminUserSchema = z.object({
+  email: z.string().email('Invalid email address').optional(),
   displayName: z.string().min(1).optional(),
   role: z.enum(['super_admin', 'admin', 'viewer']).optional(),
   enabled: z.boolean().optional(),
 });
+
+export const createApiTokenSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(100),
+  scope: z.enum(['read', 'write']),
+  projectId: z.string().min(1).optional(),
+  expiresInDays: z.number().int().min(1).max(365).default(90),
+});
+
+/** Both are 32 random or hashed bytes as base64url, which is 43 characters. */
+const base64url32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'Not a valid value');
+
+export const approveCliSchema = createApiTokenSchema.extend({ challenge: base64url32 });
+
+export const redeemCliCodeSchema = z.object({ code: base64url32, verifier: base64url32 });
 
 // ============================================================
 // RATE LIMIT VALIDATION

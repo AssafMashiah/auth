@@ -5,6 +5,7 @@ import {
   integer,
   index,
   unique,
+  uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
 // Helper function for generating UUIDs (used by most tables except projects)
@@ -46,6 +47,9 @@ export const projects = sqliteTable('projects', {
   // Allowed redirect URLs (stored as JSON array string)
   // Similar to Supabase's redirect URL allowlist for additional security
   redirectUrls: text('redirect_urls'),
+
+  // Web addresses that may call the sign-in routes of this project from a browser (JSON array string)
+  webOrigins: text('web_origins'),
 
   // Timestamps
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
@@ -216,6 +220,7 @@ export const auditLogs = sqliteTable('audit_logs', {
   eventTypeIdx: index('idx_audit_logs_event_type').on(table.eventType, table.createdAt),
   userIdx: index('idx_audit_logs_user').on(table.userId, table.createdAt),
   adminIdx: index('idx_audit_logs_admin').on(table.adminUserId, table.createdAt),
+  createdIdx: index('idx_audit_logs_created').on(table.createdAt),
 }));
 
 // ============================================================
@@ -244,6 +249,9 @@ export const adminUsers = sqliteTable('admin_users', {
   mfaEnabled: integer('mfa_enabled', { mode: 'boolean' }).default(false),
   mfaSecret: text('mfa_secret'),
 
+  // The Google account of the admin (Google's "sub"), once they have signed in with it
+  googleSub: text('google_sub'),
+
   // Timestamps
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
@@ -251,6 +259,7 @@ export const adminUsers = sqliteTable('admin_users', {
 }, (table) => ({
   emailIdx: index('idx_admin_users_email').on(table.email),
   enabledIdx: index('idx_admin_users_enabled').on(table.enabled),
+  googleSubIdx: uniqueIndex('idx_admin_users_google_sub').on(table.googleSub),
 }));
 
 export const adminSessions = sqliteTable('admin_sessions', {
@@ -275,6 +284,35 @@ export const adminSessions = sqliteTable('admin_sessions', {
   tokenIdx: index('idx_admin_sessions_token').on(table.sessionTokenHash, table.expiresAt),
   expiresIdx: index('idx_admin_sessions_expires').on(table.expiresAt),
 }));
+
+// Tokens of the CLI and other tools for the admin API. Only the hash is kept.
+export const adminApiTokens = sqliteTable('admin_api_tokens', {
+  id: text('id').primaryKey(),
+  adminUserId: text('admin_user_id').notNull().references(() => adminUsers.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  scope: text('scope', { enum: ['read', 'write'] }).notNull(),
+  // A token limited to a project goes away with it, and never becomes a token for every project.
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  expiresAt: text('expires_at').notNull(),
+  lastUsedAt: text('last_used_at'),
+  revokedAt: text('revoked_at'),
+  createdAt: text('created_at').notNull(),
+}, (table) => ({
+  adminUserIdx: index('idx_admin_api_tokens_admin').on(table.adminUserId),
+}));
+
+// One-time codes that sign the CLI in: what an admin approved, until the CLI trades it for a token.
+export const adminCliCodes = sqliteTable('admin_cli_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  adminUserId: text('admin_user_id').notNull().references(() => adminUsers.id, { onDelete: 'cascade' }),
+  challenge: text('challenge').notNull(),
+  name: text('name').notNull(),
+  scope: text('scope', { enum: ['read', 'write'] }).notNull(),
+  projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  expiresInDays: integer('expires_in_days').notNull(),
+  expiresAt: text('expires_at').notNull(),
+});
 
 // ============================================================
 // PASSWORD RESET TOKENS

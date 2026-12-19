@@ -47,8 +47,8 @@ export class EmailTemplateService {
     }
   }
 
-  async deleteProjectTemplate(id: string): Promise<void> {
-    await this.db.prepare('DELETE FROM email_templates WHERE id = ? AND project_id IS NOT NULL').bind(id).run();
+  async deleteProjectTemplate(projectId: string, id: string): Promise<void> {
+    await this.db.prepare('DELETE FROM email_templates WHERE id = ? AND project_id = ?').bind(id, projectId).run();
   }
 
   private mapRowToTemplate(row: any): EmailTemplate {

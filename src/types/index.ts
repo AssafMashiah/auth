@@ -7,6 +7,10 @@ export interface Env {
   ADMIN_SESSION_SECRET?: string;
   AUTH_BOOTSTRAP_SECRET?: string;
   ENCRYPTION_KEY?: string;
+  ADMIN_GOOGLE_CLIENT_ID?: string; // The Google OAuth web client the admin manager signs in with
+  ADMIN_GOOGLE_CLIENT_SECRET?: string; // Its secret (a Worker secret, never a var)
+  ADMIN_PASSWORD_LOGIN?: string; // "off" closes password login for admins; anything else leaves it open
+  ADMIN_PASSWORD_SERVICE_ACCOUNTS?: string; // Comma-separated admin addresses that keep password login while it is "off" (a Worker secret)
   ADMIN_DOMAIN?: string;
   CLIENT_ORIGINS?: string; // Comma-separated exact-match origins allowed to call /api/auth/* with credentials (e.g. tenant web apps). Separate from ADMIN_DOMAIN.
   SENDGRID_API_KEY?: string;
@@ -18,6 +22,7 @@ export interface Env {
   EMAIL_CONFIRMATION_BASE_URL?: string;
   CF_ACCOUNT_ID?: string;
   CF_API_TOKEN?: string;
+  SHARP_THOUGHT_EMAIL_FROM?: string;
   APPLE_AUDIENCES?: string; // JSON: { "<projectId>": ["<bundle id>", ...] } for native Sign in with Apple
   APPLE_CLIENT_ID?: string; // The Apple Services ID (the app's bundle id) the authorization code is exchanged for
   APPLE_TEAM_ID?: string; // The Apple developer team id; the "iss" of the client secret
@@ -113,6 +118,7 @@ export interface Project {
   userTableName: string;
   siteUrl: string | null;
   redirectUrls: string | null;
+  webOrigins: string | null;
   createdAt: string;
   updatedAt: string;
   createdBy: string | null;
@@ -124,6 +130,9 @@ export interface CreateProjectData {
   environment?: 'development' | 'staging' | 'production';
   jwtExpirySeconds?: number;
   refreshTokenExpirySeconds?: number;
+  siteUrl?: string;
+  redirectUrls?: string[];
+  webOrigins?: string[];
   createdBy?: string;
 }
 
@@ -215,6 +224,7 @@ export interface AdminUser {
   enabled: boolean;
   mfaEnabled: boolean;
   mfaSecret: string | null;
+  googleSub: string | null;
   createdAt: string;
   updatedAt: string;
   lastLoginAt: string | null;
@@ -229,6 +239,19 @@ export interface AdminSession {
   expiresAt: string;
   createdAt: string;
   lastActivityAt: string;
+}
+
+export interface AdminApiToken {
+  id: string;
+  adminUserId: string;
+  name: string;
+  tokenHash: string;
+  scope: 'read' | 'write';
+  projectId: string | null;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
 }
 
 // Token types
@@ -372,4 +395,5 @@ export type Variables = {
   project: Project;
   jwtPayload: JWTPayload;
   admin: AdminUser;
+  apiToken?: Omit<AdminApiToken, 'tokenHash'>; // Set when the call came with an API token
 };

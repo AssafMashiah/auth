@@ -14,11 +14,11 @@ import { AuthenticationError, ServiceUnavailableError } from '../utils/errors';
  * A token of one project never reaches the accounts of another: the token that is looked up is the one
  * of the project in the path, so the token of another project is simply a wrong token here.
  */
-export async function serviceAuthMiddleware(
-  c: Context<{ Bindings: Env; Variables: Variables }>,
+export async function serviceAuthMiddleware<Path extends string>(
+  c: Context<{ Bindings: Env; Variables: Variables }, Path>,
   next: Next
 ) {
-  const projectId = c.req.param('projectId');
+  const projectId: string | undefined = c.req.param('projectId');
   const token = bearerToken(c.req.header('Authorization'));
 
   if (!token) {
@@ -28,7 +28,7 @@ export async function serviceAuthMiddleware(
   // The secret is read once. A secret that cannot be read at all is an outage of the service
   // for every project; an entry that cannot be read is an outage of its own project only.
   const tokens = readServiceTokens(c.env);
-  const entry = tokenOf(tokens, projectId);
+  const entry = projectId === undefined ? undefined : tokenOf(tokens, projectId);
 
   // A project without a token of its own is compared just the same, so that it cannot be told apart
   // from a wrong token by how long the answer takes. The empty token matches nothing, and the answer

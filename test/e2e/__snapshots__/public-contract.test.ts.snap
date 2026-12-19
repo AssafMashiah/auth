@@ -1,0 +1,62 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`public auth contract > login, and a wrong password 1`] = `
+[
+  "displayName",
+  "email",
+  "emailVerified",
+  "id",
+]
+`;
+
+exports[`public auth contract > login, and a wrong password 2`] = `
+{
+  "code": "AUTH_ERROR",
+  "error": "Invalid credentials",
+  "statusCode": 401,
+  "success": false,
+}
+`;
+
+exports[`public auth contract > me, with and without a token 1`] = `
+[
+  "createdAt",
+  "displayName",
+  "email",
+  "emailVerified",
+  "id",
+  "status",
+]
+`;
+
+exports[`public auth contract > me, with and without a token 2`] = `
+{
+  "code": "AUTH_ERROR",
+  "error": "No token provided",
+  "statusCode": 401,
+  "success": false,
+}
+`;
+
+exports[`public auth contract > refresh rotates, then logout ends the session 1`] = `
+[
+  "accessToken",
+  "refreshToken",
+]
+`;
+
+exports[`public auth contract > refresh rotates, then logout ends the session 2`] = `
+{
+  "message": "Logged out successfully",
+  "success": true,
+}
+`;
+
+exports[`public auth contract > register 1`] = `
+[
+  "displayName",
+  "email",
+  "emailVerified",
+  "id",
+]
+`;

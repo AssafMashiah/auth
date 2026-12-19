@@ -1,189 +1,283 @@
+<!-- markdownlint-configure-file {
+  "MD013": {"line_length": 120, "code_blocks": false, "tables": false}, "MD033": false, "MD041": false
+} -->
+
 <div align="center">
-  <img src="admin/public/logo.svg" alt="Cloudflare Auth Service Logo" width="180" />
+  <img src="admin/public/icon.svg" alt="The Auth icon, a clay dot on paper" width="96" />
 
-  # Cloudflare Auth Service
+# Auth
 
-  [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-orange?style=for-the-badge&logo=cloudflare)](https://workers.cloudflare.com/)
-  [![Hono](https://img.shields.io/badge/Hono-E36002?style=for-the-badge&logo=hono&logoColor=white)](https://hono.dev/)
-  [![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-  [![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-C5F74F?style=for-the-badge&logo=drizzle&logoColor=black)](https://orm.drizzle.team/)
-  [![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://react.dev/)
-  [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
+One place for the sign-in of all your projects. It runs on Cloudflare Workers with a D1 database.
 
-  <p align="center">
-    <b>Secure, scalable, and developer-friendly authentication for the modern web.</b><br />
-    Deploy in seconds to the Edge with Cloudflare Workers and D1.
-  </p>
-  <p align="center">
-    <a href="https://github.com/evilUrge/cloudflare-auth/wiki">📚 <b>Read the Documentation</b></a>
-  </p>
 </div>
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/project-dark.png" />
+  <img src="docs/images/project-light.png" alt="The admin, with the projects in the side menu" />
+</picture>
 
-## 🚀 One-Click Deploy
+[Install](#install) · [Features](#features) · [How to use it](#how-to-use-it) · [The admin](#the-admin) ·
+[Deploy your own](#deploy-your-own) · [Develop](#develop)
 
-Deploy your own instance of Cloudflare Auth Service to Cloudflare Workers in one click.
+## Install
 
-[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/evilUrge/cloudflare-auth)
+You need [Node.js](https://nodejs.org/) 24 or later, and the address of a running service.
+[Deploy your own](#deploy-your-own) if you have none.
 
-This will:
-1. Fork this repository to your GitHub account.
-2. Create a new Cloudflare Worker project.
-3. Set up a D1 database and run all migrations.
-4. Deploy the admin UI and API.
-
-**Initial admin setup:** No default or seeded super-admin credentials are
-provided. Set `AUTH_BOOTSTRAP_SECRET` and follow
-[`docs/SECURITY-BOOTSTRAP.md`](docs/SECURITY-BOOTSTRAP.md) to issue a one-time
-setup URL and create the first self-chosen-password super admin.
-
-### Post-Deploy Configuration
-
-After deployment, your Worker is live at `https://auth.<your-account>.workers.dev`. To finish setup:
-
-**1. Set required secrets** (run these locally with Wrangler):
+**1. Download the command line**, `authctl`:
 
 ```bash
-wrangler secret put ADMIN_SESSION_SECRET  # openssl rand -base64 32
-wrangler secret put AUTH_BOOTSTRAP_SECRET # deploy-time secret for first super-admin setup
-wrangler secret put ENCRYPTION_KEY        # openssl rand -base64 32
+git clone https://github.com/AssafMashiah/auth.git
+npm install -g ./auth/cli
 ```
 
-**2. Set your admin domain** to restrict CORS to your actual domain:
+Keep the `auth` folder, because the command runs from it. `git pull` in that folder updates it.
+
+**2. Sign in** to your service. The browser opens and you approve it there:
 
 ```bash
-wrangler secret put ADMIN_DOMAIN          # e.g. auth.yourdomain.com
+authctl login --url https://auth.example.com
 ```
 
-> Until `ADMIN_DOMAIN` is set, CORS defaults to `*` (all origins). This is safe for initial testing but should be restricted before going to production.
+**3. Add the skill**, so that Claude Code can use the service in all of your projects:
 
-**3. (Optional) Add a custom domain** in the Cloudflare Workers dashboard under **Settings → Domains & Routes**.
-
-## 🚀 Why Cloudflare Auth?
-
-- **Global Scale**: Runs on Cloudflare's global edge network for low-latency authentication anywhere.
-- **Cost Effective**: leveraging Cloudflare Workers and D1's generous free tiers.
-- **Data Ownership**: You own your user data. No vendor lock-in.
-- **Developer First**: Built with modern tools (Hono, Drizzle, React) for a great DX.
-
-## ✨ Features
-
-- 🏢 **Multi-Project Support**: Isolated user tables for each of your projects.
-- 🔐 **JWT Authentication**: Secure, per-project JWT secrets with configurable expiry.
-- 🌐 **OAuth Integration**: Drop-in support for Google, GitHub, Microsoft, Apple, and custom providers.
-- 🛡️ **Admin Interface**: A beautiful, separate admin UI for managing your projects and users.
-- 🌓 **Theme Support**: Dark/Light mode support in Admin UI.
-- 🚦 **Rate Limiting**: Built-in, configurable rate limits to protect your API.
-- 📜 **Audit Logging**: Comprehensive logging of all security events for compliance.
-- 📧 **Email Integration**: First-class support for major providers, managed via UI:
-  - SendGrid
-  - Mailgun
-  - Postmark
-  - Resend
-  - SMTP
-
-## 🛡️ Security Best Practices
-
-### Traffic Filtering
-
-To keep your authentication service secure and performant, we strongly recommend configuring a **Cloudflare Custom Rule (WAF)** to filter out unwanted traffic. This ensures that only legitimate API calls and Admin UI access reach your Worker, saving costs and reducing the attack surface.
-
-**Recommended WAF Expression:**
-
-```
-(http.request.full_uri wildcard r"https://auth.yourdomain.com/*" and not starts_with(http.request.uri.path, "/admin") and not starts_with(http.request.uri.path, "/api"))
+```bash
+authctl skill add
 ```
 
-*Replace `auth.yourdomain.com` with your actual authentication domain.*
+Then open Claude Code in an app and ask it to "add login to this app". Use `authctl skill add --here` to keep the skill
+in one app, or `--dir PATH` for the skills folder of another agent. Run the command again after an update.
 
-This rule blocks requests that do not target the `/admin` interface or the `/api` endpoints, preventing bots and scanners from probing unrelated paths.
+## Features
 
-## 🛠️ Prerequisites
+### For the people who use your apps
 
-- [Node.js](https://nodejs.org/) (v24 or later)
-- [Cloudflare Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
+- **Email and password**, with a confirmation email and a password reset.
+- **Google, GitHub, Microsoft and Apple.** You choose the providers for each project.
+- **An account they control.** They can connect or disconnect Google and Apple, change their email address, set a
+  password, sign out other devices and delete the account.
 
-## 🤖 AI-Powered Integration
+### For each project
 
-Want to integrate this auth service into your app using AI?
-Check out our [LLM Integration Prompt](docs/LLM-Integration-Prompt.md).
-Simply copy-paste it into Cursor, Copilot, or ChatGPT to generate a full auth client for your specific tech stack.
+- **Separate users.** Each project has its own user table, JWT secret and session lengths.
+- **Its own emails.** Change the subject and the text of every email, and send yourself a test.
+- **Its own web addresses.** A new web app may call the service without a deploy.
+- **An import from Supabase.** Users come over with their names and providers, and set a new password.
 
-## ⚡️ Setup & Deployment
+### For you
 
-### 1. Install Dependencies
+- **An admin in the browser** for projects, users, providers, emails and settings.
+- **A command line**, `authctl`, that does the same, connects an app in one command and finds what is wrong.
+- **A skill for coding agents.** Ask for a login in any app, and the agent knows the steps.
+- **An MCP server**, so a coding agent can set up a project and look up the routes by itself.
+- **Admin roles and API tokens.** A token reads or writes, covers one project or all of them, and ends on a date.
+- **An audit log** of sign-ins, password resets and admin changes.
+
+### Under the hood
+
+- **Email delivery** through SendGrid, Postmark, Mailgun, Brevo, MailerSend, Mailchimp, Mailjet, SMTP2Go, Mailtrap,
+  Resend, Cloudflare or your own SMTP server, with a fallback for when the first one fails.
+- **Rate limits.** Too many failed sign-ins from one address, or for one person, are blocked for a while.
+- **Short sessions.** An access token lasts an hour by default. A refresh token changes each time it is used.
+- **Protected secrets.** Passwords are hashed with bcrypt, and provider secrets are encrypted.
+
+## How to use it
+
+[Install](#install) the command line first. With the skill, your coding agent does these steps for you.
+
+### 1. Connect your app
+
+In the folder of your app:
+
+```bash
+authctl setup
+```
+
+It asks for the address of the service and signs you in. Then it creates the project, writes the config of the app and
+prints a prompt that has your coding agent write the sign-in pages. It shows every change before it makes it.
+
+### 2. Sign people in
+
+Every route of a project starts with `/api/auth/<project id>`. The sign-in form calls it from the browser:
+
+```ts
+const base = `${AUTH_URL}/api/auth/${AUTH_PROJECT_ID}`;
+
+const response = await fetch(`${base}/login`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email, password }),
+});
+const { success, data, error } = await response.json();
+// data: { user, accessToken, refreshToken }
+```
+
+Send passwords from the browser and not through your own server. The service blocks an address after a few failed
+sign-ins, and behind your server all of your users share one address.
+
+Your server asks the service who an access token belongs to:
+
+```ts
+const me = await fetch(`${base}/me`, { headers: { Authorization: `Bearer ${accessToken}` } });
+```
+
+| Route | What it does |
+| --- | --- |
+| `POST /register` | Creates an account and sends the confirmation email |
+| `POST /login` | Signs in with an email address and a password |
+| `POST /refresh` | Gives a new pair of tokens for a refresh token |
+| `POST /logout` | Ends the session |
+| `GET /me` | Tells who an access token belongs to |
+| `POST /forgot-password`, `POST /reset-password` | Send the reset email, and set the new password |
+
+`authctl projects describe my_app` prints the addresses for your project. The full list, with examples, is in
+[docs/llms.md](docs/llms.md) and in the admin under **API docs**, where you can also download a Postman collection.
+
+### 3. Check it
+
+```bash
+authctl doctor my_app
+authctl test email welcome --project my_app
+authctl logs tail --project my_app
+```
+
+`doctor` names each problem with the command that fixes it.
+
+### Everyday commands
+
+```bash
+authctl users list --project my_app --search dana
+authctl users reset-password dana@example.com --project my_app
+authctl providers set google --project my_app --client-id ID --client-secret-stdin < secret.txt
+authctl templates set welcome --project my_app --subject "Welcome" --html welcome.html
+```
+
+Every command works with flags alone, so scripts can use it too. More is in [cli/README.md](cli/README.md).
+
+### Use it with a coding agent
+
+The [skill](skills/auth-service/SKILL.md) covers new apps, providers, users, emails and sign-ins that fail.
+`authctl skill add` installs it.
+
+`authctl setup` also connects Claude Code to the MCP server of the service, at `/mcp`. `authctl mcp add --client
+cursor` does the same for Cursor. The agent needs an API token, see [docs/MCP.md](docs/MCP.md). An agent without MCP
+can read [docs/llms.md](docs/llms.md).
+
+### Call the admin API
+
+Scripts send an API token in place of a browser session. Create one in the admin under **API tokens**, or with
+`authctl tokens create`. The top of [docs/llms.md](docs/llms.md) shows how to send it.
+
+## The admin
+
+Open `/admin` on your deployment. It starts on your first project, and the side menu lists the others.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/users-dark.png" />
+  <img src="docs/images/users-light.png" alt="The users of a project, with their status and last sign-in" />
+</picture>
+
+It works on a phone too.
+
+<img src="docs/images/phone.png" alt="The side menu on a phone, with the list of projects open" width="280" />
+
+The pictures show made-up projects and people.
+
+### Who can do what
+
+| Role | Can |
+| --- | --- |
+| Super admin | Everything: projects, sign-in providers, emails, settings and the other admins |
+| Admin | Edit projects and their users, and read the settings and the audit log |
+| Viewer | Read the projects and their users |
+
+Admins sign in with Google, with a password, or with either one. Setup is in
+[docs/ADMIN-GOOGLE-LOGIN.md](docs/ADMIN-GOOGLE-LOGIN.md).
+
+## Deploy your own
+
+You need [Node.js](https://nodejs.org/) 24 or later, a Cloudflare account and
+[Wrangler](https://developers.cloudflare.com/workers/wrangler/install-and-update/).
+
+### 1. Install
 
 ```bash
 npm install
 cd admin && npm install && cd ..
 ```
 
-### 2. Configure Environment
-
-Copy the example environment file:
-
-```bash
-cp .dev.vars.example .dev.vars
-```
-
-Edit `.dev.vars` and fill in your values:
-- **Admin Secrets**: Generate secure random strings for session and encryption keys.
-
-**Note:** Email configuration is managed directly in the Admin Interface under "Settings" -> "Email Providers".
-
-### 3. Database Setup
-
-Create a D1 database in your Cloudflare account:
+### 2. Create the database
 
 ```bash
 wrangler d1 create auth-db
 ```
 
-Update `wrangler.toml` with the `database_id` from the output.
+`wrangler.toml` holds the settings of the deployment this repository belongs to. Put your own `database_id` and your own
+domain there.
 
-Apply migrations:
+### 3. Deploy
 
-```bash
-# For local development
-npm run db:migrate:local
-
-# For production
-npm run db:migrate
-```
-
-### 4. Admin UI Build
-
-Build the admin interface:
-
-```bash
-cd admin
-npm run build
-cd ..
-```
-
-### 5. Deployment
-
-Deploy to Cloudflare Workers:
+This builds the admin, applies the migrations and deploys the Worker.
 
 ```bash
 npm run deploy
 ```
 
-## 💻 Development
-
-Start the local development server:
+### 4. Set the secrets
 
 ```bash
+wrangler secret put ADMIN_SESSION_SECRET
+wrangler secret put ENCRYPTION_KEY
+wrangler secret put AUTH_BOOTSTRAP_SECRET
+```
+
+Make a separate value for each one with `openssl rand -base64 32`.
+
+### 5. Create the first admin
+
+Follow [docs/SECURITY-BOOTSTRAP.md](docs/SECURITY-BOOTSTRAP.md) for a setup address that works once.
+
+### 6. Limit who can call it
+
+Browsers may call the API from its own domain only. Two settings open it to other origins, each a comma-separated list of
+full origins such as `https://app.example.com`:
+
+- `CLIENT_ORIGINS` for web apps that may call `/api/auth` of every project. To open one project only, add the address
+  under **Web addresses** of the project. That needs no deploy.
+- `ADMIN_DOMAIN` for pages on another domain that call `/api/admin`.
+
+A Cloudflare custom rule can also block requests for anything but the admin and the API:
+
+```text
+(http.request.full_uri wildcard r"https://auth.example.com/*" and not starts_with(http.request.uri.path, "/admin") and not starts_with(http.request.uri.path, "/api"))
+```
+
+## Develop
+
+```bash
+cp .dev.vars.example .dev.vars
+npm run db:migrate:local
 npm run dev
 ```
 
-The service will be available at `http://localhost:8787`.
+Fill in `.dev.vars` before you start. The service then runs at `http://localhost:8787`.
 
----
+| Command | What it does |
+| --- | --- |
+| `npm test` | Runs the tests |
+| `npm run type-check` | Checks the types |
+| `npm run build` | Builds the admin |
+| `npm run build:site` | Builds the [public page](https://buildingis.art/auth/) from `site/`. The admin build does this too |
 
-<div align="center">
-  <h3>🌟 Show your support</h3>
-  <p>Give a ⭐️ if this project helped you!</p>
-  <p>Found a bug? <a href="https://github.com/evilurge/cloudflare-auth/issues">Open an issue</a>.</p>
-</div>
+Tests come before code here. The guidelines for people and agents are in [CLAUDE.md](CLAUDE.md).
+
+## Built with
+
+[Hono](https://hono.dev/), [Drizzle](https://orm.drizzle.team/), [React](https://react.dev/) and
+[Tailwind CSS](https://tailwindcss.com/) on [Cloudflare Workers](https://workers.cloudflare.com/).
+
+Auth started from [evilUrge/cloudflare-auth](https://github.com/evilUrge/cloudflare-auth).
+
+## License
+
+`authctl` and the skill, in [cli](cli) and [skills](skills), are under the [MIT license](cli/LICENSE).

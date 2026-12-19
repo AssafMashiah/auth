@@ -103,7 +103,7 @@ export async function projectGoogleAudiences(env: Env, projectId: string): Promi
 export async function verifyGoogleIdToken(
   token: string,
   audiences: string[],
-  options: { now?: number; fetchKeys?: () => Promise<{ keys: Jwk[] }> } = {},
+  options: { now?: number; fetchKeys?: () => Promise<{ keys: Jwk[] }>; nonce?: string } = {},
 ): Promise<GoogleClaims> {
   const parts = token.split('.');
   if (parts.length !== 3) throw new AuthenticationError('Google ID token is malformed');
@@ -141,6 +141,9 @@ export async function verifyGoogleIdToken(
     throw new AuthenticationError('Google ID token is for another app');
   }
   if (typeof payload.exp !== 'number' || payload.exp < now) throw new AuthenticationError('Google ID token has expired');
+  if (options.nonce !== undefined && payload.nonce !== options.nonce) {
+    throw new AuthenticationError('Google ID token is for another sign-in');
+  }
   if (typeof payload.sub !== 'string' || !payload.sub) throw new AuthenticationError('Google ID token has no subject');
 
   const emailVerified = payload.email_verified === true || payload.email_verified === 'true';
