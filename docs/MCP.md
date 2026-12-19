@@ -54,6 +54,18 @@ Start with something like "use the auth MCP to add sign-in to this app". The
 agent calls `get_integration_guide`, which lists the routes, the fields, the
 pages that emails link to, and what the project still lacks.
 
+### The skill
+
+The MCP server tells an agent what it can do. The skill tells it how to do the
+work in the right order, and brings tested code for the session. It works with
+`authctl`, with or without the MCP server:
+
+```bash
+authctl skill add
+```
+
+The skill is in [skills/auth-service](../skills/auth-service/SKILL.md).
+
 ## When this service gets a new tool
 
 Deploy it. Every connected project has the tool the next time its agent

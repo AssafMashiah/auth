@@ -637,9 +637,11 @@ export const ROUTES_WITHOUT_TOOL: RouteWithoutTool[] = [
     reason: AT_THE_PROVIDER,
     forApps: {
       purpose:
-        'Start a sign-in with a provider. Call it from the browser with credentials included and ?redirect_uri=, ' +
-        'one of the redirectUrls of the project. Then send the browser to data.authUrl. With intent=link and the ' +
-        'access token of the member it connects Google to their account.',
+        'Start a sign-in with a provider, with ?redirect_uri=, one of the redirectUrls of the project. Then send the ' +
+        'browser to data.authUrl. The answer sets the cookie oauth_session, and the second step needs it back. A ' +
+        'browser keeps it only for an app on the same domain as this service. Any other web app calls both steps ' +
+        'from its server and keeps the cookie for the browser. With intent=link and the access token of the member ' +
+        'it connects Google to their account.',
       credential: NONE,
     },
   },
@@ -649,9 +651,8 @@ export const ROUTES_WITHOUT_TOOL: RouteWithoutTool[] = [
     reason: AT_THE_PROVIDER,
     forApps: {
       purpose:
-        'Finish a sign-in with a provider. The page at redirect_uri calls it from the same browser, with ' +
-        'credentials included and the code, the state and the same redirect_uri in the query. It answers with the ' +
-        'user and the tokens.',
+        'Finish a sign-in with a provider, with the cookie oauth_session of the first step and the code, the state ' +
+        'and the same redirect_uri in the query. It answers with the user and the tokens.',
       credential: NONE,
     },
   },
