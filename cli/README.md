@@ -11,6 +11,7 @@ npm install -g ./cli
 ```
 
 The command runs from this folder, so a `git pull` updates it. Keep the folder where it is.
+`authctl --version` tells which one you have.
 
 ## Connect an app
 
@@ -114,7 +115,7 @@ authctl api show get_integration_guide
 authctl api call get_integration_guide --data '{"projectId":"my_app"}'
 ```
 
-`authctl mcp add` connects the coding agent of a folder to the same tools. See [docs/MCP.md](../docs/MCP.md).
+`authctl mcp add` connects the coding agent of a folder to the same tools. See [docs/MCP.md](https://github.com/AssafMashiah/auth/blob/main/docs/MCP.md).
 
 ## Teach your coding agent
 
@@ -168,3 +169,7 @@ Ending another token, adding, changing or removing an admin, and showing a JWT s
 admin for those.
 
 <!-- markdownlint-configure-file {"MD013": {"line_length": 120, "tables": false, "code_blocks": false}} -->
+
+## License
+
+MIT, for `authctl` and the skill.

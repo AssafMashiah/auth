@@ -332,7 +332,7 @@ this kind of sign-in can be abused by sending somebody else a code.
 | 3.4 | Web origins for each project, from phase 4 | done, in production since 2026-12-18 |
 | 3.5 | `setup`, `describe`, `doctor`, `mcp add` | done, in production since 2026-12-18. `skill add` is in phase 5 |
 | 3.6 | `test login`, `test email`, `logs tail`, `completion` | done, in production since 2026-12-18. `test login` with a real provider is tested with mocks only |
-| 3.7 | `upgrade`, and a note when a new version is out | todo: needs npm, see question 6 |
+| 3.7 | `upgrade`, and a note when a new version is out | todo: follows phase 6 |
 
 After 3.2 an agent can already do everything from the command line. After 3.5 a
 new app gets sign-in with one command.
@@ -380,8 +380,8 @@ secrets.
 
 ## Phase 5: skill
 
-Status: doing. Built, and waits for a merge. On 2026-12-18 its steps and code were
-followed by hand in an empty Next.js app against a local service: registering, a
+Status: doing. Merged and live since 2026-12-19. Its steps and code were followed
+by hand in an empty Next.js app against a local service: registering, a
 protected page, refreshing and signing out worked. Still to do: the trial where
 a fresh Claude has only the skill, and a real Google sign-in.
 
@@ -410,6 +410,36 @@ Two things came out while writing it:
 
 `test/skill/skill.test.ts` fails when the skill names a command, a flag or a
 route that does not exist.
+
+## Phase 6: npm and other ways to install
+
+Status: doing. The package and the release workflow are built. Nothing is
+published yet.
+
+Node refuses TypeScript inside `node_modules`, so `npm run build:cli` compiles
+the CLI to JavaScript in `cli/dist` and puts the skill next to it. The result has
+no dependencies. A clone still runs from TypeScript as before.
+
+| Way | Command for the user | Needs |
+| --- | --- | --- |
+| npm | `npm install -g authctl`, or `npx authctl setup` | The first publish by hand |
+| GitHub Releases | `npm install -g` with the address of the file | A tag `authctl-v0.1.0` |
+| Homebrew | `brew install assafmashiah/tap/authctl` | The release, and a repository `homebrew-tap` |
+
+Steps for the first version:
+
+1. Done: the MIT licence is in `cli/` and `skills/`.
+2. Merge, then push the tag `authctl-v0.1.0`. The workflow
+   `release-cli.yml` makes the release on GitHub. Its npm job fails this once,
+   unless step 3 came first.
+3. Run `npm login` and publish the file of the release by hand. npm accepts a
+   trusted publisher only for a package that exists.
+4. On npmjs.com, make `release-cli.yml` of this repository the trusted publisher
+   of `authctl`. Later tags then publish without a token.
+5. Put the `authctl.rb` of the release in the Homebrew tap.
+6. Change the install steps in the README, `cli/README.md`, the skill and the
+   public page. On the page that is step 1 of `#install` in `site/index.html`,
+   and `test/site/page.test.ts` expects the clone lines today.
 
 ## Keeping production working
 
@@ -453,9 +483,8 @@ The CLI tests are in `test/cli/`. `npm run type-check` covers `src/` and `cli/`.
    of the project JWT secrets after phase 1. It signs everyone out.
 5. Which Google account, or Google Workspace domain, should admins use? Does
    its email match your current admin account?
-6. May `authctl` be published to npm? `npx authctl setup` needs that, and the
-   name was free on 2026-12-17. The package holds no secret, and this repository
-   is public already.
+6. Answered on 2026-12-19: yes, `authctl` goes to npm and other places, see
+   phase 6.
 7. Which kinds of app do you start most often? The first five for `setup` are a
    guess.
 8. Should `setup` start Claude Code by itself when you say yes, or only copy the
@@ -466,6 +495,10 @@ The CLI tests are in `test/cli/`. `npm run type-check` covers `src/` and `cli/`.
     The built one is harder to abuse: the code goes back to the computer of the
     admin who approved, or that admin has to copy it by hand. The short code is
     easier on a machine without a browser.
+11. Answered on 2026-12-19: MIT for `cli/` and `skills/`. The rest of the
+    repository has no licence, and neither has the project it started from.
+12. May there be a public repository `AssafMashiah/homebrew-tap`? A formula in
+    this repository would start a production deploy for each release.
 
 Answered on 2026-12-17: the MCP server and the CLI both stay, and the CLI
 follows the experience of Auth0 and PostHog.

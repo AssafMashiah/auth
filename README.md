@@ -16,8 +16,37 @@ One place for the sign-in of all your projects. It runs on Cloudflare Workers wi
   <img src="docs/images/project-light.png" alt="The admin, with the projects in the side menu" />
 </picture>
 
-[Features](#features) · [How to use it](#how-to-use-it) · [The admin](#the-admin) ·
+[Install](#install) · [Features](#features) · [How to use it](#how-to-use-it) · [The admin](#the-admin) ·
 [Deploy your own](#deploy-your-own) · [Develop](#develop)
+
+## Install
+
+You need [Node.js](https://nodejs.org/) 24 or later, and the address of a running service.
+[Deploy your own](#deploy-your-own) if you have none.
+
+**1. Download the command line**, `authctl`:
+
+```bash
+git clone https://github.com/AssafMashiah/auth.git
+npm install -g ./auth/cli
+```
+
+Keep the `auth` folder, because the command runs from it. `git pull` in that folder updates it.
+
+**2. Sign in** to your service. The browser opens and you approve it there:
+
+```bash
+authctl login --url https://auth.example.com
+```
+
+**3. Add the skill**, so that Claude Code can use the service in all of your projects:
+
+```bash
+authctl skill add
+```
+
+Then open Claude Code in an app and ask it to "add login to this app". Use `authctl skill add --here` to keep the skill
+in one app, or `--dir PATH` for the skills folder of another agent. Run the command again after an update.
 
 ## Features
 
@@ -39,6 +68,7 @@ One place for the sign-in of all your projects. It runs on Cloudflare Workers wi
 
 - **An admin in the browser** for projects, users, providers, emails and settings.
 - **A command line**, `authctl`, that does the same, connects an app in one command and finds what is wrong.
+- **A skill for coding agents.** Ask for a login in any app, and the agent knows the steps.
 - **An MCP server**, so a coding agent can set up a project and look up the routes by itself.
 - **Admin roles and API tokens.** A token reads or writes, covers one project or all of them, and ends on a date.
 - **An audit log** of sign-ins, password resets and admin changes.
@@ -53,18 +83,9 @@ One place for the sign-in of all your projects. It runs on Cloudflare Workers wi
 
 ## How to use it
 
-You need a running service. Use one that you have, or [deploy your own](#deploy-your-own).
+[Install](#install) the command line first. With the skill, your coding agent does these steps for you.
 
-### 1. Install the command line
-
-It needs Node.js 24 or later.
-
-```bash
-git clone https://github.com/AssafMashiah/auth.git
-npm install -g ./auth/cli
-```
-
-### 2. Connect your app
+### 1. Connect your app
 
 In the folder of your app:
 
@@ -75,7 +96,7 @@ authctl setup
 It asks for the address of the service and signs you in. Then it creates the project, writes the config of the app and
 prints a prompt that has your coding agent write the sign-in pages. It shows every change before it makes it.
 
-### 3. Sign people in
+### 2. Sign people in
 
 Every route of a project starts with `/api/auth/<project id>`. The sign-in form calls it from the browser:
 
@@ -112,7 +133,7 @@ const me = await fetch(`${base}/me`, { headers: { Authorization: `Bearer ${acces
 `authctl projects describe my_app` prints the addresses for your project. The full list, with examples, is in
 [docs/llms.md](docs/llms.md) and in the admin under **API docs**, where you can also download a Postman collection.
 
-### 4. Check it
+### 3. Check it
 
 ```bash
 authctl doctor my_app
@@ -135,9 +156,12 @@ Every command works with flags alone, so scripts can use it too. More is in [cli
 
 ### Use it with a coding agent
 
-`authctl setup` connects Claude Code to the MCP server of the service, at `/mcp`. `authctl mcp add --client cursor` does
-the same for Cursor. The agent needs an API token, see [docs/MCP.md](docs/MCP.md). An agent without MCP can read
-[docs/llms.md](docs/llms.md).
+The [skill](skills/auth-service/SKILL.md) covers new apps, providers, users, emails and sign-ins that fail.
+`authctl skill add` installs it.
+
+`authctl setup` also connects Claude Code to the MCP server of the service, at `/mcp`. `authctl mcp add --client
+cursor` does the same for Cursor. The agent needs an API token, see [docs/MCP.md](docs/MCP.md). An agent without MCP
+can read [docs/llms.md](docs/llms.md).
 
 ### Call the admin API
 
@@ -252,3 +276,7 @@ Tests come before code here. The guidelines for people and agents are in [CLAUDE
 [Tailwind CSS](https://tailwindcss.com/) on [Cloudflare Workers](https://workers.cloudflare.com/).
 
 Auth started from [evilUrge/cloudflare-auth](https://github.com/evilUrge/cloudflare-auth).
+
+## License
+
+`authctl` and the skill, in [cli](cli) and [skills](skills), are under the [MIT license](cli/LICENSE).

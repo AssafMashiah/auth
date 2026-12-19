@@ -6,6 +6,7 @@ import { CliError, SignInError, UsageError } from './errors.ts';
 import { plain } from './format.ts';
 import { commandHelp, overview } from './help.ts';
 import type { Io } from './io.ts';
+import { version } from './version.ts';
 
 const AGENTS = ['AI_AGENT', 'CLAUDECODE', 'CURSOR_AGENT', 'CODEX_THREAD_ID', 'CODEX_SANDBOX', 'GEMINI_CLI', 'OPENCODE'];
 
@@ -28,6 +29,10 @@ function leadingFlags(argv: string[]): [string[], string[]] {
 async function dispatch(argv: string[], io: Io): Promise<void> {
   const [before, rest] = leadingFlags(argv);
   const wantsHelp = argv.includes('--help');
+  if (argv.length === 1 && argv[0] === '--version') {
+    io.out(`${version()}\n`);
+    return;
+  }
   const words = rest.filter((arg) => !arg.startsWith('--'));
   const [first, second] = words;
   if (!first) {
