@@ -4,14 +4,16 @@ The command line of the Auth service. It does what the admin does, from any mach
 
 ## Install
 
-It needs Node 24 or newer. From the root of this repository:
+It needs Node 24 or newer:
 
 ```bash
-npm install -g ./cli
+npm install -g authctl
 ```
 
-The command runs from this folder, so a `git pull` updates it. Keep the folder where it is.
-`authctl --version` tells which one you have.
+Run the same command again to update it. `authctl --version` tells which one you have.
+
+To work on the command itself, run `npm install -g ./cli` in the root of a clone of the
+[repository](https://github.com/AssafMashiah/auth). It then runs from that folder, so keep the folder where it is.
 
 ## Connect an app
 
