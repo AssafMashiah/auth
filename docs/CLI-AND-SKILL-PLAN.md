@@ -413,8 +413,8 @@ route that does not exist.
 
 ## Phase 6: npm and other ways to install
 
-Status: doing. `authctl` 0.1.0 is on npm since 2026-12-21. The trusted publisher
-and the Homebrew tap are left.
+Status: doing. `authctl` is on npm since 2026-12-21, and a version tag publishes
+it since 0.1.1. The Homebrew tap is left.
 
 Node refuses TypeScript inside `node_modules`, so `npm run build:cli` compiles
 the CLI to JavaScript in `cli/dist` and puts the skill next to it. The result has
@@ -434,8 +434,8 @@ Steps for the first version:
    unless step 3 came first.
 3. Done: run `npm login` and publish the file of the release by hand. npm
    accepts a trusted publisher only for a package that exists.
-4. On npmjs.com, make `release-cli.yml` of this repository the trusted publisher
-   of `authctl`. Later tags then publish without a token.
+4. Done: `release-cli.yml` of this repository is the trusted publisher of
+   `authctl` on npm. Later tags publish without a token.
 5. Put the `authctl.rb` of the release in the Homebrew tap.
 6. Done: the README, `cli/README.md`, the skill and the public page install from
    npm.
