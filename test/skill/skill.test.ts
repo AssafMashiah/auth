@@ -49,6 +49,10 @@ describe('The skill', () => {
     }
   });
 
+  it('installs authctl from npm', () => {
+    expect(read('SKILL.md')).toContain('`npm install -g authctl`');
+  });
+
   it('calls only routes that the service has', () => {
     const known = [...ROUTE_TOOLS, ...ROUTES_WITHOUT_TOOL].map(({ method, path }) => `${method} ${path.replace('/api/auth/:projectId', '').replace(/:\w+/g, '*')}`);
     for (const name of files) {

@@ -32,8 +32,7 @@ connects, and how to deploy one.
    service accepts them.
 2. What an app gets.
 3. The admin, in pictures.
-4. How to install `authctl` and the skill. It shows the clone, because `authctl`
-   is not on npm. Change the first step when it is.
+4. How to install `authctl` and the skill, from npm.
 5. How to connect an app: the command line, an agent, or plain HTTP.
 6. How to deploy your own.
 

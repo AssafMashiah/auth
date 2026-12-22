@@ -24,14 +24,13 @@ One place for the sign-in of all your projects. It runs on Cloudflare Workers wi
 You need [Node.js](https://nodejs.org/) 24 or later, and the address of a running service.
 [Deploy your own](#deploy-your-own) if you have none.
 
-**1. Download the command line**, `authctl`:
+**1. Install the command line**, [`authctl`](https://www.npmjs.com/package/authctl), from npm:
 
 ```bash
-git clone https://github.com/AssafMashiah/auth.git
-npm install -g ./auth/cli
+npm install -g authctl
 ```
 
-Keep the `auth` folder, because the command runs from it. `git pull` in that folder updates it.
+Run the same command again to update it.
 
 **2. Sign in** to your service. The browser opens and you approve it there:
 
@@ -311,7 +310,8 @@ Tests come before code here. The guidelines for people and agents are in [CLAUDE
 [Hono](https://hono.dev/), [Drizzle](https://orm.drizzle.team/), [React](https://react.dev/) and
 [Tailwind CSS](https://tailwindcss.com/) on [Cloudflare Workers](https://workers.cloudflare.com/).
 
-Auth is based on the [thriv.es](https://thriv.es) auth project. Kudos to the thriv.es team for building the foundation it grew from.
+Auth is based on the [thriv.es](https://thriv.es) auth project. Kudos to the thriv.es team for building the
+foundation it grew from.
 
 ## License
 

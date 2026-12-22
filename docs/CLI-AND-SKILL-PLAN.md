@@ -413,8 +413,8 @@ route that does not exist.
 
 ## Phase 6: npm and other ways to install
 
-Status: doing. The package and the release workflow are built. Nothing is
-published yet.
+Status: doing. `authctl` is on npm since 2026-12-21, and a version tag publishes
+it since 0.1.1. The Homebrew tap is left.
 
 Node refuses TypeScript inside `node_modules`, so `npm run build:cli` compiles
 the CLI to JavaScript in `cli/dist` and puts the skill next to it. The result has
@@ -429,17 +429,16 @@ no dependencies. A clone still runs from TypeScript as before.
 Steps for the first version:
 
 1. Done: the MIT licence is in `cli/` and `skills/`.
-2. Merge, then push the tag `authctl-v0.1.0`. The workflow
+2. Done: merge, then push the tag `authctl-v0.1.0`. The workflow
    `release-cli.yml` makes the release on GitHub. Its npm job fails this once,
    unless step 3 came first.
-3. Run `npm login` and publish the file of the release by hand. npm accepts a
-   trusted publisher only for a package that exists.
-4. On npmjs.com, make `release-cli.yml` of this repository the trusted publisher
-   of `authctl`. Later tags then publish without a token.
+3. Done: run `npm login` and publish the file of the release by hand. npm
+   accepts a trusted publisher only for a package that exists.
+4. Done: `release-cli.yml` of this repository is the trusted publisher of
+   `authctl` on npm. Later tags publish without a token.
 5. Put the `authctl.rb` of the release in the Homebrew tap.
-6. Change the install steps in the README, `cli/README.md`, the skill and the
-   public page. On the page that is step 1 of `#install` in `site/index.html`,
-   and `test/site/page.test.ts` expects the clone lines today.
+6. Done: the README, `cli/README.md`, the skill and the public page install from
+   npm.
 
 ## Keeping production working
 

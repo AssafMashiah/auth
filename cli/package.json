@@ -1,6 +1,6 @@
 {
   "name": "authctl",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Add sign-in to your apps and manage their users from the terminal",
   "license": "MIT",
