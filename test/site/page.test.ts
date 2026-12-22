@@ -101,9 +101,10 @@ describe('the public page', () => {
   });
 
   it('shows how to install the command line and the skill', () => {
-    for (const step of ['git clone https://github.com/AssafMashiah/auth.git', 'npm install -g ./auth/cli', 'authctl login --url', 'authctl skill add']) {
+    for (const step of ['<code>npm install -g authctl</code>', 'authctl login --url', 'authctl skill add']) {
       expect(html).toContain(step);
     }
+    expect(html).not.toContain('npm install -g ./');
   });
 
   it('names only commands and flags that authctl has', () => {

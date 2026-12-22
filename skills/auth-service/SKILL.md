@@ -15,8 +15,7 @@ an answer. `authctl commands` lists all commands and flags.
 ## Start here
 
 1. Run `authctl whoami`.
-   - Command not found: ask the person to install it from the repository of their auth service, with
-     `npm install -g ./cli`.
+   - Command not found: ask the person to install it with `npm install -g authctl`. It needs Node 24 or newer.
    - Exit code 3: a person has to sign in. Ask them to run `authctl login`, and wait.
 2. Read the `url` in the answer. People often have a dev service and a production one. Say which one you are about to use,
    and ask when it is not clear. `authctl envs list` shows them, and `--env NAME` picks one.
