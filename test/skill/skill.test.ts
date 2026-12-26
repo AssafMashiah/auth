@@ -50,7 +50,17 @@ describe('The skill', () => {
   });
 
   it('installs authctl from npm', () => {
-    expect(read('SKILL.md')).toContain('`npm install -g authctl`');
+    expect(read('SKILL.md')).toMatch(/^npm install -g authctl$/m);
+  });
+
+  it('has the agent install authctl, not the person', () => {
+    expect(read('SKILL.md')).not.toMatch(/ask (?:the person|them) to install/i);
+  });
+
+  it('gives the address of the service at the first login', () => {
+    const logins = commandsIn(read('SKILL.md')).filter((line) => line.startsWith('authctl login'));
+    expect(logins.length).toBeGreaterThan(0);
+    expect(logins[0]).toContain('--url');
   });
 
   it('calls only routes that the service has', () => {

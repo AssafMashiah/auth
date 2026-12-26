@@ -15,13 +15,45 @@ an answer. `authctl commands` lists all commands and flags.
 ## Start here
 
 1. Run `authctl whoami`.
-   - Command not found: ask the person to install it with `npm install -g authctl`. It needs Node 24 or newer.
-   - Exit code 3: a person has to sign in. Ask them to run `authctl login`, and wait.
+   - Command not found: install it yourself, as below. Do not hand that to the person.
+   - Exit code 3: a person has to sign in, as below.
 2. Read the `url` in the answer. People often have a dev service and a production one. Say which one you are about to use,
    and ask when it is not clear. `authctl envs list` shows them, and `--env NAME` picks one.
 3. Look for `authctl.json` in the app. When it is there, the app has its project, and commands in this folder use it.
 
 Exit codes are 0 for done, 1 for refused, 2 for a wrong command and 3 for a person who has to sign in.
+
+### Install authctl
+
+Say in one line that you are installing it, then run:
+
+```bash
+npm install -g authctl
+authctl --version
+```
+
+- It needs Node 24 or newer. Check `node --version` first, because npm only warns about an older one. When a version
+  manager such as nvm, fnm, mise or Volta is there, install Node 24 with it and leave the default of the person alone.
+  Without one, ask before you change their Node.
+- `EACCES` means that npm may not write to its global folder. Do not use `sudo`. Run
+  `npm install -g --prefix "$HOME/.local" authctl`, and call it as `"$HOME/.local/bin/authctl"` when the shell does not
+  find it.
+- The same command updates it. Do that when a command in this file is unknown to `authctl`.
+
+### Sign in
+
+The first login on a computer needs the address of the service. Look for `AUTH_URL` or `authctl.json` in the app, and
+ask the person when neither has it. Then run this in the background, because it waits up to five minutes:
+
+```bash
+authctl login --url https://auth.example.com
+```
+
+It opens the browser and prints the same address. The person signs in there and approves, and you run `authctl whoami`
+again. Add `--read-only` when you only have to look. For a second service, add a name such as `--env dev`.
+
+On a machine without a browser, the person makes a token in the admin under **API tokens** and sets `AUTHCTL_URL` and
+`AUTHCTL_TOKEN` in the environment. A token never goes into the conversation.
 
 ## Add sign-in to an app
 
@@ -73,6 +105,9 @@ Three rules hold everywhere:
 - **Keep API tokens (`aat_...`) and client secrets out of the app.** They manage the service.
 
 A new password needs 8 to 72 characters, with a small letter, a capital letter and a number. Say so on the form.
+
+When `assets/` is not next to this file, the skill was saved without its other files. `authctl` brings them all, in
+`"$(npm root -g)/authctl/skills/auth-service"`. With another prefix, look in its `lib/node_modules`.
 
 ### 4. Check it
 
