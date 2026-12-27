@@ -47,6 +47,14 @@ authctl skill add
 Then open Claude Code in an app and ask it to "add login to this app". Use `authctl skill add --here` to keep the skill
 in one app, or `--dir PATH` for the skills folder of another agent. Run the command again after an update.
 
+The skill is also a Claude Code plugin, which installs `authctl` when you first use it. Use this or `authctl skill add`, not
+both:
+
+```bash
+claude plugin marketplace add AssafMashiah/auth
+claude plugin install authctl@assafmashiah-auth
+```
+
 ## Features
 
 ### For the people who use your apps
