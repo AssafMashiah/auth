@@ -28,4 +28,14 @@ describe('The Claude Code plugin', () => {
     const words = readFileSync(join(ROOT, 'skills/README.md'), 'utf8').replace(/```[\s\S]*?```/g, '').split(/\s+/);
     expect(words.length).toBeGreaterThan(40);
   });
+
+  it('has the square icon that a plugin directory shows', () => {
+    const icon = readFileSync(join(ROOT, 'skills/.claude-plugin/icon.png'));
+    // A PNG holds its width and height at bytes 16 and 20.
+    const [width, height] = [icon.readUInt32BE(16), icon.readUInt32BE(20)];
+    expect(width).toBe(height);
+    expect(width).toBeGreaterThanOrEqual(512);
+    expect(width).toBeLessThanOrEqual(2048);
+    expect(icon.length).toBeLessThan(2 * 1024 * 1024);
+  });
 });
