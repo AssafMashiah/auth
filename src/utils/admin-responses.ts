@@ -1,4 +1,4 @@
-import type { AdminUser, EmailProvider, OAuthProvider, Project } from '../types';
+import type { AdminUser, EmailProvider, OAuthProvider, Project, Tenant } from '../types';
 import { BadRequestError } from './errors';
 
 /**
@@ -11,6 +11,11 @@ import { BadRequestError } from './errors';
 export function projectView(project: Project): Omit<Project, 'jwtSecret'> {
   const { jwtSecret: _secret, ...view } = project;
   return view;
+}
+
+/** The tenant as its own admins see it. Nothing for an admin of the service. */
+export function tenantView(tenant: Tenant | null | undefined): Pick<Tenant, 'id' | 'name' | 'maxProjects'> | null {
+  return tenant ? { id: tenant.id, name: tenant.name, maxProjects: tenant.maxProjects } : null;
 }
 
 export function oauthProviderView(

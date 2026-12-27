@@ -6,7 +6,7 @@ import { hashToken } from '../utils/crypto';
 import { AuthenticationError, NotFoundError } from '../utils/errors';
 import { addSeconds, isExpired } from '../utils/helpers';
 import { auditService } from './audit-service';
-import { projectService } from './project-service';
+import { tenantService } from './tenant-service';
 
 /** Every token starts with this, so that a leaked one is easy to recognize and to search for. */
 export const API_TOKEN_PREFIX = 'aat_';
@@ -47,9 +47,7 @@ export class AdminApiTokenService {
     admin: AdminUser,
     data: { name: string; scope: 'read' | 'write'; projectId?: string; expiresInDays: number },
   ): Promise<AdminApiTokenView & { token: string }> {
-    if (data.projectId && !(await projectService.getProject(env, data.projectId))) {
-      throw new NotFoundError('Project not found');
-    }
+    if (data.projectId) await tenantService.reachableProject(env, admin, data.projectId);
 
     const token = generateApiToken();
     const now = new Date();

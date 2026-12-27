@@ -13,6 +13,19 @@ import {
 export const generateId = sql`lower(hex(randomblob(16)))`;
 
 // ============================================================
+// TENANTS
+// ============================================================
+
+// A customer of the service. Projects and admins without a tenant belong to the service itself.
+export const tenants = sqliteTable('tenants', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  maxProjects: integer('max_projects').notNull().default(3),
+  createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+// ============================================================
 // PROJECTS
 // ============================================================
 
@@ -55,7 +68,9 @@ export const projects = sqliteTable('projects', {
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
   createdBy: text('created_by'),
+  tenantId: text('tenant_id').references(() => tenants.id),
 }, (table) => ({
+  tenantIdx: index('idx_projects_tenant').on(table.tenantId),
   nameIdx: index('idx_projects_name').on(table.name),
   environmentIdx: index('idx_projects_environment').on(table.environment),
   enabledIdx: index('idx_projects_enabled').on(table.enabled),
@@ -252,12 +267,16 @@ export const adminUsers = sqliteTable('admin_users', {
   // The Google account of the admin (Google's "sub"), once they have signed in with it
   googleSub: text('google_sub'),
 
+  // The customer whose projects this admin runs. Nothing for an admin of the service itself
+  tenantId: text('tenant_id').references(() => tenants.id),
+
   // Timestamps
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
   lastLoginAt: text('last_login_at'),
 }, (table) => ({
   emailIdx: index('idx_admin_users_email').on(table.email),
+  tenantIdx: index('idx_admin_users_tenant').on(table.tenantId),
   enabledIdx: index('idx_admin_users_enabled').on(table.enabled),
   googleSubIdx: uniqueIndex('idx_admin_users_google_sub').on(table.googleSub),
 }));

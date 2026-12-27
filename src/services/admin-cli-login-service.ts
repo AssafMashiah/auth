@@ -3,11 +3,11 @@ import { eq, lte } from 'drizzle-orm';
 import { adminCliCodes, adminUsers } from '../db/schema';
 import type { AdminUser, Env } from '../types';
 import { hashToken } from '../utils/crypto';
-import { AuthenticationError, NotFoundError } from '../utils/errors';
+import { AuthenticationError } from '../utils/errors';
 import { addSeconds, isExpired } from '../utils/helpers';
 import { generateOAuthState, pkceChallenge } from '../utils/oauth-security';
 import { adminApiTokenService, type AdminApiTokenView } from './admin-api-token-service';
-import { projectService } from './project-service';
+import { tenantService } from './tenant-service';
 
 /** How long the CLI has to trade its code. Long enough to copy one by hand to another machine. */
 const CODE_SECONDS = 5 * 60;
@@ -30,9 +30,7 @@ export interface CliTokenRequest {
 export class AdminCliLoginService {
   /** The admin said yes in the browser. The token is made later, when the CLI comes for it. */
   async approve(env: Env, admin: AdminUser, request: CliTokenRequest): Promise<{ code: string }> {
-    if (request.projectId && !(await projectService.getProject(env, request.projectId))) {
-      throw new NotFoundError('Project not found');
-    }
+    if (request.projectId) await tenantService.reachableProject(env, admin, request.projectId);
     const db = drizzle(env.DB);
     const now = new Date();
     await db.delete(adminCliCodes).where(lte(adminCliCodes.expiresAt, now.toISOString()));

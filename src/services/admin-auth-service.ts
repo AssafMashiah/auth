@@ -3,12 +3,16 @@ import { eq, and, sql } from 'drizzle-orm';
 import { adminUsers, adminSessions } from '../db/schema';
 import type { Env, AdminUser, AdminSession } from '../types';
 import { hashPassword, verifyPassword, generateSessionToken, hashToken } from '../utils/crypto';
-import { AuthenticationError, NotFoundError } from '../utils/errors';
+import { AuthenticationError, BadRequestError, NotFoundError } from '../utils/errors';
 import { addSeconds, getTimestamp, isExpired } from '../utils/helpers';
 import { auditService } from './audit-service';
+import { tenantService } from './tenant-service';
 
 /** Stored in place of a hash. It is not a bcrypt hash, so no password ever matches it. */
 export const NO_PASSWORD = "!";
+
+/** A super admin runs the whole service, so somebody from a customer is never one. */
+const noSuperAdmin = () => new BadRequestError("An admin of a tenant cannot be a super admin");
 
 /**
  * Admin Auth Service - Handles admin authentication and sessions
@@ -217,9 +221,15 @@ export class AdminAuthService {
       password?: string; // Without one, the admin can only sign in with Google
       displayName: string;
       role?: "super_admin" | "admin" | "viewer";
+      tenantId?: string; // The customer whose projects they run. Without one, they are an admin of the service
     },
   ): Promise<AdminUser> {
     const db = drizzle(env.DB);
+
+    if (data.tenantId) {
+      if (data.role === "super_admin") throw noSuperAdmin();
+      if (!(await tenantService.get(env, data.tenantId))) throw new NotFoundError("Tenant not found");
+    }
 
     // Validate role
     const validRoles = ["super_admin", "admin", "viewer"];
@@ -252,6 +262,7 @@ export class AdminAuthService {
       role: data.role || "admin",
       enabled: true,
       mfaEnabled: false,
+      tenantId: data.tenantId ?? null,
     });
 
     const created = await db
@@ -310,10 +321,9 @@ export class AdminAuthService {
 
     // A new address may mean a new person. The old Google account must not keep working, so the next
     // sign-in links the account that owns the new address.
-    const current = updates.email
-      ? await db.select().from(adminUsers).where(eq(adminUsers.id, adminId)).get()
-      : undefined;
-    const unlink = current && current.email.toLowerCase() !== updates.email!.toLowerCase();
+    const current = await db.select().from(adminUsers).where(eq(adminUsers.id, adminId)).get();
+    if (current?.tenantId && updates.role === "super_admin") throw noSuperAdmin();
+    const unlink = updates.email && current && current.email.toLowerCase() !== updates.email.toLowerCase();
 
     // Update admin user.
     // D1 does not reliably support Drizzle's .returning() clause, so we

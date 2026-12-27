@@ -1,5 +1,6 @@
 // API client for auth service
 import type { ApiToken, NewApiToken } from './api-tokens';
+import type { Tenant } from './ui-logic';
 
 const API_BASE = '/api';
 
@@ -137,6 +138,7 @@ class ApiClient {
     environments?: string[];
     siteUrl?: string;
     redirectUrls?: string[];
+    tenantId?: string;
   }) {
     return this.request<any>('/admin/projects', {
       method: 'POST',
@@ -267,11 +269,24 @@ class ApiClient {
     password?: string;
     displayName: string;
     role: string;
+    tenantId?: string;
   }) {
     return this.request<any>('/admin/users', {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  }
+
+  async getTenants() {
+    return this.request<Tenant[]>('/admin/tenants');
+  }
+
+  async createTenant(data: { name: string; maxProjects: number }) {
+    return this.request<Tenant>('/admin/tenants', { method: 'POST', body: JSON.stringify(data) });
+  }
+
+  async updateTenant(id: string, data: Partial<Pick<Tenant, 'name' | 'enabled' | 'maxProjects'>>) {
+    return this.request<Tenant>(`/admin/tenants/${id}`, { method: 'PUT', body: JSON.stringify(data) });
   }
 
   async updateAdminUser(id: string, data: Partial<any>) {

@@ -141,7 +141,8 @@ holds a secret. At the end it prints a prompt that has your agent write the page
     const { api } = context;
     const framework = await frameworkOf(context);
     const { data: who } = await api.get('/whoami');
-    const superAdmin = who.admin.role === 'super_admin';
+    // An admin of a tenant is in charge of the projects of that tenant.
+    const superAdmin = who.admin.role === 'super_admin' || (Boolean(who.admin.tenant) && who.admin.role === 'admin');
     if (who.token?.scope === 'read') throw new CliError('This token only reads, and setup makes changes. Run: authctl login');
 
     const { project, name } = await projectOf(context);

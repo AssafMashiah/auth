@@ -10,6 +10,7 @@ import { serveMcp } from './mcp/server';
 
 // Services
 import { projectService } from './services/project-service';
+import { tenantService } from './services/tenant-service';
 import { authService } from './services/auth-service';
 import { adminAuthService } from './services/admin-auth-service';
 import { adminBootstrapService } from './services/admin-bootstrap-service';
@@ -54,6 +55,8 @@ import {
   appleSignInSchema,
   googleSignInSchema,
   createProjectSchema,
+  createTenantSchema,
+  updateTenantSchema,
   updateProjectSchema,
   updateOAuthProviderSchema,
   createApiTokenSchema,
@@ -82,6 +85,7 @@ import {
   emailProviderView,
   oauthProviderView,
   projectView,
+  tenantView,
   restoreMaskedSecrets,
 } from './utils/admin-responses';
 import { AuthenticationError, AuthorizationError, BadRequestError, NotFoundError } from './utils/errors';
@@ -320,6 +324,7 @@ app.post('/api/admin/login', async (c) => {
         email: admin.email,
         displayName: admin.displayName,
         role: admin.role,
+        tenant: tenantView(admin.tenantId ? await tenantService.get(c.env, admin.tenantId) : undefined),
       },
       csrfToken,
     },
@@ -371,7 +376,7 @@ app.get('/api/admin/whoami', adminAuthMiddleware, async (c) => {
   const { id, email, displayName, role } = c.get('admin');
   return c.json({
     success: true,
-    data: { admin: { id, email, displayName, role }, token: c.get('apiToken') ?? null },
+    data: { admin: { id, email, displayName, role, tenant: tenantView(c.get('tenant')) }, token: c.get('apiToken') ?? null },
   });
 });
 
@@ -431,6 +436,7 @@ app.get('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin', '
     environment,
     enabled: enabled ? enabled === 'true' : undefined,
     search,
+    tenantId: c.get('admin').tenantId ?? undefined,
   });
   // A token limited to one project sees that project only.
   const onlyProject = c.get('apiToken')?.projectId;
@@ -449,7 +455,8 @@ app.post('/api/admin/projects', adminAuthMiddleware, requireRole('super_admin'),
   const data = validate(createProjectSchema, body);
   const admin = c.get('admin');
 
-  const project = await projectService.createProject(c.env, data, admin.id);
+  const tenantId = await tenantService.forNewProject(c.env, admin, data.tenantId);
+  const project = await projectService.createProject(c.env, { ...data, tenantId }, admin.id);
 
   return c.json({
     success: true,
@@ -546,6 +553,7 @@ app.get('/api/admin/audit-logs', adminAuthMiddleware, requireRole('super_admin',
 
   const logs = await auditService.getAuditLogs(c.env, {
     projectId,
+    tenantId: c.get('admin').tenantId ?? undefined,
     eventType,
     limit,
     // The log keeps its times as "2026-01-31 12:00:00", in UTC.
@@ -557,6 +565,28 @@ app.get('/api/admin/audit-logs', adminAuthMiddleware, requireRole('super_admin',
     data: logs,
     total: logs.length,
   });
+});
+
+// ============================================================
+// TENANTS ROUTES - the customers of the service
+// ============================================================
+
+app.get('/api/admin/tenants', adminAuthMiddleware, requireRole('super_admin'), async (c) => {
+  const data = await tenantService.list(c.env);
+  return c.json({ success: true, data, total: data.length });
+});
+
+app.post('/api/admin/tenants', adminAuthMiddleware, requireRole('super_admin'), requireBrowserSession, async (c) => {
+  const data = validate(createTenantSchema, await parseJsonBody(c));
+  const tenant = await tenantService.create(c.env, data, c.get('admin').id);
+  return c.json({ success: true, data: tenant, message: 'Tenant created' }, 201);
+});
+
+app.put('/api/admin/tenants/:id', adminAuthMiddleware, requireRole('super_admin'), requireBrowserSession, async (c) => {
+  const data = validate(updateTenantSchema, await parseJsonBody(c));
+  if (Object.keys(data).length === 0) throw new BadRequestError('Nothing to update');
+  const tenant = await tenantService.update(c.env, c.req.param('id'), data, c.get('admin').id);
+  return c.json({ success: true, data: tenant, message: 'Tenant updated' });
 });
 
 // ============================================================
@@ -578,6 +608,7 @@ app.get('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), asy
       lastLoginAt: admin.lastLoginAt,
       createdAt: admin.createdAt,
       googleLinked: Boolean(admin.googleSub),
+      tenantId: admin.tenantId,
     })),
   });
 });
@@ -597,6 +628,7 @@ app.post('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), re
     password,
     displayName: body.displayName,
     role: body.role || 'admin',
+    tenantId: body.tenantId || undefined,
   });
 
   return c.json({
@@ -606,6 +638,7 @@ app.post('/api/admin/users', adminAuthMiddleware, requireRole('super_admin'), re
       email: admin.email,
       displayName: admin.displayName,
       role: admin.role,
+      tenantId: admin.tenantId,
     },
     message: 'Admin user created successfully',
   });

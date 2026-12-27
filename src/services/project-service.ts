@@ -1,5 +1,5 @@
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, sql } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { projects, rateLimitRules } from '../db/schema';
 import type { Env, CreateProjectData, Project } from '../types';
 import { generateJWTSecret } from '../utils/crypto';
@@ -42,25 +42,20 @@ export class ProjectService {
   ): Promise<Project> {
     const db = drizzle(env.DB);
 
-    // Check if project with same name and environment already exists
-    const existing = await db
-      .select()
-      .from(projects)
-      .where(
-        and(
-          eq(projects.name, data.name),
-          eq(projects.environment, data.environment || 'production')
-        )
-      )
-      .get();
-
-    if (existing) {
-      throw new ConflictError('Project with this name already exists in this environment');
-    }
-
     // Generate project ID from project name
     // Converts "Test Project" → "test_project", "My-Cool App!" → "my_cool_app"
     const projectId = generateProjectIdFromName(data.name);
+
+    // The name and the id are each unique in the whole service, whatever the environment
+    const existing = await db
+      .select()
+      .from(projects)
+      .where(or(eq(projects.name, data.name), eq(projects.id, projectId)))
+      .get();
+
+    if (existing) {
+      throw new ConflictError('This project name is taken. Choose another one');
+    }
 
     // Generate JWT secret
     const jwtSecret = generateJWTSecret();
@@ -82,6 +77,7 @@ export class ProjectService {
       enabled: true,
       userTableName: '', // Will update after creating table
       createdBy: adminUserId || null,
+      tenantId: data.tenantId ?? null,
     };
 
     // Insert project (without user_table_name initially).
@@ -280,14 +276,16 @@ export class ProjectService {
       environment?: string;
       enabled?: boolean;
       search?: string;
+      tenantId?: string;
     }
   ): Promise<Project[]> {
     const db = drizzle(env.DB);
 
-    let query = db.select().from(projects);
-
-    // Apply filters (simplified - would need proper query building)
-    const results = await query.all();
+    const results = await db
+      .select()
+      .from(projects)
+      .where(filters?.tenantId ? eq(projects.tenantId, filters.tenantId) : undefined)
+      .all();
 
     let filtered = results.map(withLists);
 

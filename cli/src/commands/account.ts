@@ -6,7 +6,7 @@ import { fields, plain, table } from '../format.ts';
 import { TOKEN_FLAGS, endToken, requestToken, type TokenWish } from '../login.ts';
 
 interface Who {
-  admin: { id: string; email: string; displayName: string | null; role: string };
+  admin: { id: string; email: string; displayName: string | null; role: string; tenant?: { name: string } | null };
   token: { name: string; scope: string; projectId: string | null; expiresAt: string } | null;
 }
 
@@ -80,6 +80,7 @@ const whoami: Command = {
       ['Service', context.api.url],
       ['Admin', admin.email],
       ['Role', admin.role],
+      ...(admin.tenant ? ([['Tenant', admin.tenant.name]] as Array<[string, unknown]>) : []),
       ...(token
         ? ([['Token', token.name], ['Scope', token.scope], ['Works for', reach(token)], ['Until', token.expiresAt]] as Array<[string, unknown]>)
         : []),
