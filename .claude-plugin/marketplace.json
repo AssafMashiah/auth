@@ -1,0 +1,12 @@
+{
+  "name": "assafmashiah-auth",
+  "owner": { "name": "Assaf Mashiah" },
+  "description": "Sign-in for your apps, with your own auth service",
+  "plugins": [
+    {
+      "name": "authctl",
+      "source": "./skills",
+      "description": "Add sign-in to any app through your auth service, and run that service"
+    }
+  ]
+}

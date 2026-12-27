@@ -1,0 +1,11 @@
+{
+  "name": "authctl",
+  "version": "0.1.2",
+  "description": "Add sign-in to any app through your auth service, and run that service",
+  "author": { "name": "Assaf Mashiah" },
+  "homepage": "https://buildingis.art/auth/",
+  "repository": "https://github.com/AssafMashiah/auth",
+  "license": "MIT",
+  "keywords": ["auth", "authentication", "login", "oauth"],
+  "skills": ["./"]
+}
