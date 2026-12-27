@@ -1,6 +1,7 @@
 import { createMcpHandler, McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { adminApiTokenService, API_TOKEN_PREFIX, type AdminApiTokenView } from '../services/admin-api-token-service';
+import { isOpenToTenants } from '../middleware/admin-auth';
 import type { AdminUser, Env } from '../types';
 import { integrationGuide } from './integration-guide';
 import { onlyReads, ROUTE_TOOLS, type RouteTool } from './tools';
@@ -56,7 +57,7 @@ function buildServer(request: Request, env: Env, caller: Caller, dispatch: Dispa
     },
   );
 
-  for (const tool of ROUTE_TOOLS.filter(each => isWithinReach(each, token))) {
+  for (const tool of ROUTE_TOOLS.filter(each => isWithinReach(each, caller))) {
     server.registerTool(
       tool.name,
       {
@@ -94,7 +95,8 @@ function buildServer(request: Request, env: Env, caller: Caller, dispatch: Dispa
 
       return text(JSON.stringify(integrationGuide({
         origin: new URL(request.url).origin,
-        clientOrigins: env.CLIENT_ORIGINS ?? '',
+        // The apps of the service itself are no business of a customer.
+        clientOrigins: admin.tenantId ? '' : env.CLIENT_ORIGINS ?? '',
         project: ((await project.json()) as { data: any }).data,
         // A viewer may read the project and not its providers.
         providers: providers.ok ? ((await providers.json()) as { data: any[] }).data : null,
@@ -113,7 +115,8 @@ const OPEN_TO_PROJECT_TOKENS = new Set(['whoami', 'list_projects', 'list_audit_l
  *
  * This only shapes the list. The admin API refuses on its own, and a test holds the two together.
  */
-function isWithinReach(tool: RouteTool, token: AdminApiTokenView): boolean {
+function isWithinReach(tool: RouteTool, { admin, token }: Caller): boolean {
+  if (admin.tenantId && !isMemberRoute(tool) && !isOpenToTenants(`${tool.method} ${tool.path}`)) return false;
   if (token.scope === 'read' && !onlyReads(tool)) return false;
   if (!token.projectId || OPEN_TO_PROJECT_TOKENS.has(tool.name)) return true;
   return tool.path.includes('/:projectId') && tool.name !== 'delete_project';

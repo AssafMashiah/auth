@@ -34,6 +34,23 @@ export const createProjectSchema = z.object({
     z.string().url('Each redirect URL must be a valid URL')
   ).optional(),
   webOrigins: webOrigins.optional(),
+  tenantId: z.string().min(1).optional().describe('The customer to make it for. Only an admin of the service may say'),
+});
+
+// ============================================================
+// TENANT VALIDATION
+// ============================================================
+
+const tenantName = z.string().trim().min(2).max(50)
+  .regex(/^[a-zA-Z0-9_ -]*[a-zA-Z0-9][a-zA-Z0-9_ -]*$/, 'Name can only contain alphanumeric characters, hyphens, underscores, and spaces');
+const maxProjects = z.number().int().min(0).max(1000);
+
+export const createTenantSchema = z.object({ name: tenantName, maxProjects: maxProjects.optional() });
+
+export const updateTenantSchema = z.object({
+  name: tenantName.optional(),
+  enabled: z.boolean().optional(),
+  maxProjects: maxProjects.optional(),
 });
 
 export const updateProjectSchema = z.object({

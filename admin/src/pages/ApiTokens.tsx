@@ -7,7 +7,7 @@ import {
   EXPIRY_CHOICES, mcpConfig, TOKEN_VARIABLE, tokenState,
   type ApiToken, type NewApiToken, type TokenState,
 } from '../lib/api-tokens';
-import { may } from '../lib/session';
+import { mayOnService } from '../lib/session';
 import { useShell } from '../lib/shell';
 import { storedTime } from '../lib/ui-logic';
 
@@ -42,7 +42,7 @@ export default function ApiTokens() {
 
   useEffect(() => {
     load();
-    if (!may('super_admin')) return;
+    if (!mayOnService('super_admin')) return;
     api.getAdminUsers()
       .then(({ data }) => setOwners(Object.fromEntries((data ?? []).map((admin) => [admin.id, admin.email]))))
       .catch(() => {});

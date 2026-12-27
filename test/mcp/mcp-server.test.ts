@@ -53,6 +53,7 @@ describe('the MCP server', () => {
     insertProject(sqlite, 'app_two', 'App Two');
     await insertAdmin(sqlite, 'root', 'super_admin');
     await insertAdmin(sqlite, 'reader', 'viewer');
+    await insertAdmin(sqlite, 'editor', 'admin');
     env = {
       DB: d1(sqlite),
       ENCRYPTION_KEY: 'fixture-encryption-key-32-chars!',
@@ -109,6 +110,14 @@ describe('the MCP server', () => {
     it('offers every tool to a write token', async () => {
       const listed = await names(await connect(await token('root')));
       expect(listed.sort()).toEqual([...ROUTE_TOOLS.map(tool => tool.name), 'get_integration_guide'].sort());
+    });
+
+    it('shows an admin of a tenant only the tools for their own projects', async () => {
+      sqlite.exec(`INSERT INTO tenants (id, name) VALUES ('acme', 'Acme')`);
+      sqlite.exec(`UPDATE admin_users SET tenant_id = 'acme' WHERE id = 'editor'`);
+      const listed = await names(await connect(await token('editor')));
+      expect(listed).toEqual(expect.arrayContaining(['create_project', 'set_oauth_provider', 'list_audit_logs', 'member_login']));
+      for (const name of ['list_tenants', 'list_admin_users', 'list_email_providers', 'get_settings']) expect(listed).not.toContain(name);
     });
 
     it('offers only reading tools to a read token, and marks them so', async () => {

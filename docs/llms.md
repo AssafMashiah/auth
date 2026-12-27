@@ -15,6 +15,9 @@ A token never does more than the current role of its owner. A token with a `proj
 cannot delete it. These actions need a browser session: creating tokens, approving the CLI, revoking other tokens,
 changing admins, and `POST /api/admin/projects/:id/jwt-secret/reveal` (`super_admin` and `admin`).
 
+An admin of a tenant (`admin.tenant` in `whoami`) reaches the projects of that tenant only. Any other project answers
+404, and the routes about the whole service answer 403.
+
 Answers never carry secrets. Projects come without `jwtSecret`, OAuth providers answer `hasClientSecret`, and the
 secret settings of an email provider read `********`. Sending `********` back in an update keeps the stored value.
 
@@ -27,6 +30,9 @@ secret settings of an email provider read `********`. Sending `********` back in
 | `DELETE /api/admin/tokens/current` | End the token used for the call |
 | `DELETE /api/admin/tokens/:id` | Browser session only. End another token |
 | `POST /api/admin/cli/approve` | Browser session only. Approve a CLI sign-in and get a one-time code |
+| `GET /api/admin/tenants` | The customers of the service, with their projects and admins counted. Super admin |
+| `POST /api/admin/tenants` | Browser session only. Add a customer: `name`, and `maxProjects` (3 by default) |
+| `PUT /api/admin/tenants/:id` | Browser session only. Change `name`, `maxProjects` or `enabled` |
 | `POST /api/admin/cli/token` | No credential. Trade `code` and `verifier` for a token, within five minutes |
 
 ## MCP

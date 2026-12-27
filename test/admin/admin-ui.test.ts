@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EVENT_TYPES, allowed, changedFields, humanize, initials, landingPath, lines, matchProjects, projectPath, storedTime } from '../../admin/src/lib/ui-logic';
+import { EVENT_TYPES, allowed, roleOnProjects, changedFields, humanize, initials, landingPath, lines, matchProjects, projectPath, storedTime } from '../../admin/src/lib/ui-logic';
 import { INITIAL_SCHEMA } from '../../src/utils/setup';
 
 const projects = [
@@ -26,6 +26,21 @@ describe('project navigation', () => {
     expect(matchProjects(projects, ' CARE ').map((p) => p.id)).toEqual(['b2']);
     expect(matchProjects(projects, 'writing').map((p) => p.id)).toEqual(['a1']);
     expect(matchProjects(projects, '')).toHaveLength(2);
+  });
+});
+
+describe('an admin of a tenant', () => {
+  const tenant = { id: 'acme', name: 'Acme', maxProjects: 3 };
+
+  it('is in charge of the projects they see', () => {
+    expect(allowed(roleOnProjects({ role: 'admin', tenant }), 'super_admin')).toBe(true);
+    expect(allowed(roleOnProjects({ role: 'viewer', tenant }), 'admin')).toBe(false);
+  });
+
+  it('changes nothing for an admin of the service', () => {
+    expect(roleOnProjects({ role: 'admin', tenant: null })).toBe('admin');
+    expect(roleOnProjects({ role: 'super_admin' })).toBe('super_admin');
+    expect(roleOnProjects({})).toBeUndefined();
   });
 });
 

@@ -2,12 +2,12 @@ import { Folder } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
-import { may, storedAdmin } from '../lib/session';
+import { storedAdmin } from '../lib/session';
 import type { Project, Shell as ShellContext, Theme } from '../lib/shell';
 import { projectPath } from '../lib/ui-logic';
 import { CreateProjectDialog } from './CreateProjectDialog';
 import { errorText } from './feedback';
-import { PLACES, SETTINGS, Sidebar } from './Sidebar';
+import { PLACES, SETTINGS, Sidebar, maySee } from './Sidebar';
 import { Loading, Notice, cn } from './ui';
 
 export default function Shell({ onLogout, onThemeChange }: { onLogout: () => void; onThemeChange: (theme: Theme) => void }) {
@@ -82,7 +82,7 @@ export default function Shell({ onLogout, onThemeChange }: { onLogout: () => voi
           <Folder className="h-5 w-5" aria-hidden />
           Projects
         </button>
-        {[...PLACES, SETTINGS].filter((place) => may(place.needs)).map(({ to, short, icon: Icon }) => (
+        {[...PLACES, SETTINGS].filter(maySee).map(({ to, short, icon: Icon }) => (
           <NavLink key={to} to={to} className={({ isActive }) => bottomItem(isActive)}>
             <Icon className="h-5 w-5" aria-hidden />
             {short}

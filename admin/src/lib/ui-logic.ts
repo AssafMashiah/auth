@@ -4,6 +4,16 @@ export interface ProjectSummary {
   description?: string | null;
 }
 
+/** A customer of the service, as GET /api/admin/tenants lists it. */
+export interface Tenant {
+  id: string;
+  name: string;
+  enabled: boolean;
+  maxProjects: number;
+  projects: number;
+  admins: number;
+}
+
 export type Role = 'viewer' | 'admin' | 'super_admin';
 
 const RANK: Record<string, number> = { viewer: 0, admin: 1, super_admin: 2 };
@@ -11,6 +21,11 @@ const RANK: Record<string, number> = { viewer: 0, admin: 1, super_admin: 2 };
 /** Whether a role may do what needs at least `needs`. The API decides. This only hides what it would refuse. */
 export function allowed(role: string | undefined, needs: Role = 'viewer'): boolean {
   return !role || (RANK[role] ?? 0) >= RANK[needs];
+}
+
+/** The role that counts on a project. An admin of a tenant is in charge of every project they see. */
+export function roleOnProjects({ role, tenant }: { role?: string; tenant?: object | null }): string | undefined {
+  return tenant && role === 'admin' ? 'super_admin' : role;
 }
 
 export const PROJECT_TABS: ReadonlyArray<{ id: string; label: string; needs?: Role }> = [

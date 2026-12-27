@@ -6,6 +6,18 @@ export const INITIAL_SCHEMA = `
 -- Description: Consolidated schema for Cloudflare Auth Service
 
 -- ============================================================
+-- TENANTS TABLE
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS tenants (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    max_projects INTEGER NOT NULL DEFAULT 3,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ============================================================
 -- PROJECTS TABLE
 -- ============================================================
 
@@ -38,7 +50,8 @@ CREATE TABLE IF NOT EXISTS projects (
     -- Timestamps
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    created_by TEXT
+    created_by TEXT,
+    tenant_id TEXT REFERENCES tenants(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_projects_name ON projects(name);
@@ -308,6 +321,9 @@ CREATE TABLE IF NOT EXISTS admin_users (
 
     -- The Google account of the admin (Google's "sub")
     google_sub TEXT,
+
+    -- The customer whose projects this admin runs
+    tenant_id TEXT REFERENCES tenants(id),
 
     -- Timestamps
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,

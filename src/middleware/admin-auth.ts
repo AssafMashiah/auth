@@ -1,8 +1,9 @@
 import { Context, Next } from 'hono';
-import type { Env, Variables } from '../types';
+import type { AdminUser, Env, Variables } from '../types';
 import { adminAuthService } from '../services/admin-auth-service';
 import { adminApiTokenService, API_TOKEN_PREFIX } from '../services/admin-api-token-service';
 import { auditService } from '../services/audit-service';
+import { tenantService } from '../services/tenant-service';
 import { getIpAddress, getUserAgent } from '../utils/helpers';
 import { AuthenticationError, AuthorizationError } from '../utils/errors';
 
@@ -33,10 +34,62 @@ export async function adminAuthMiddleware<Path extends string>(c: Context<{ Bind
   // Verify session
   const admin = await adminAuthService.verifyAdminSession(c.env, sessionToken);
 
+  await holdToTenant(c, admin);
+
   // Attach admin to context
   c.set('admin', admin);
 
   await next();
+}
+
+/** Routes outside one project that an admin of a tenant may call. Each answers with what is theirs only. */
+const OPEN_TO_TENANTS = new Set([
+  'GET /api/admin/whoami',
+  'POST /api/admin/logout',
+  'GET /api/admin/projects',
+  'POST /api/admin/projects',
+  'GET /api/admin/audit-logs',
+  'GET /api/admin/tokens',
+  'POST /api/admin/tokens',
+  'DELETE /api/admin/tokens/current',
+  'DELETE /api/admin/tokens/:id',
+  'POST /api/admin/cli/approve',
+]);
+
+/**
+ * Whether an admin of a tenant may call a route, on a project of their own.
+ * @param route - The pattern of the route, such as `GET /api/admin/projects/:id`
+ */
+export function isOpenToTenants(route: string): boolean {
+  return OPEN_TO_TENANTS.has(route) || /^[A-Z]+ \/api\/admin\/projects\/:/.test(route);
+}
+
+/**
+ * Hold an admin of a tenant to the projects of that tenant.
+ *
+ * Every admin route comes through here before it looks at a role. What is not plainly theirs is refused,
+ * so a route added later is closed to them until it is listed above. Another project answers as if it
+ * were not there.
+ */
+async function holdToTenant<Path extends string>(
+  c: Context<{ Bindings: Env; Variables: Variables }, Path>,
+  admin: AdminUser,
+): Promise<void> {
+  if (!admin.tenantId) return;
+
+  const tenant = await tenantService.get(c.env, admin.tenantId);
+  if (!tenant?.enabled) throw new AuthenticationError('Admin account is disabled');
+  c.set('tenant', tenant);
+
+  const { method, path } = c.req;
+  if (path.startsWith('/api/admin/projects/')) {
+    const projectId: string | undefined = c.req.param('projectId') ?? c.req.param('id');
+    if (!projectId) throw new AuthorizationError('Insufficient permissions');
+    await tenantService.reachableProject(c.env, admin, projectId);
+    return;
+  }
+  const pattern = `${method} ${path.replace(/^(\/api\/admin\/tokens\/)(?!current$)[^/]+$/, '$1:id')}`;
+  if (!OPEN_TO_TENANTS.has(pattern)) throw new AuthorizationError('Insufficient permissions');
 }
 
 /** What any token may do, whatever its scope and project: ask who it is, and end itself. */
@@ -57,6 +110,7 @@ async function apiTokenAuth(
   value: string,
 ) {
   const { token, admin } = await adminApiTokenService.verify(c.env, value);
+  await holdToTenant(c, admin);
   const { method, path } = c.req;
   const route = `${method} ${path}`;
   const reading = method === 'GET' || method === 'HEAD';
@@ -144,7 +198,9 @@ export function requireRole(...roles: string[]) {
       throw new AuthenticationError('Admin authentication required');
     }
 
-    if (!roles.includes(admin.role)) {
+    // holdToTenant has let in only what is theirs, so an admin of a tenant is in charge of all of it.
+    const inCharge = Boolean(admin.tenantId) && admin.role === 'admin';
+    if (!inCharge && !roles.includes(admin.role)) {
       throw new AuthorizationError('Insufficient permissions');
     }
 

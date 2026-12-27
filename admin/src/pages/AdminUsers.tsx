@@ -1,5 +1,6 @@
 import { Plus, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { TenantField } from '../components/TenantField';
 import { errorText, useFeedback } from '../components/feedback';
 import { Badge, Card, Dialog, DialogActions, EmptyState, Field, Loading, Notice, PageHeader, Toggle } from '../components/ui';
 import { api } from '../lib/api';
@@ -13,6 +14,7 @@ interface AdminUser {
   role: string;
   enabled: boolean;
   googleLinked?: boolean;
+  tenantId?: string | null;
   createdAt: string;
 }
 
@@ -102,7 +104,7 @@ export default function AdminUsers() {
                   <tr key={admin.id}>
                     <td>
                       <p className="font-medium">{admin.displayName}</p>
-                      <p className="text-xs text-muted">{admin.email}</p>
+                      <p className="text-xs text-muted">{admin.email}{admin.tenantId && ` · ${admin.tenantId}`}</p>
                     </td>
                     <td><Badge tone={admin.role === 'super_admin' ? 'accent' : 'neutral'}>{humanize(admin.role)}</Badge></td>
                     <td><Badge tone={admin.enabled ? 'ok' : 'neutral'}>{admin.enabled ? 'Active' : 'Off'}</Badge></td>
@@ -137,11 +139,11 @@ export default function AdminUsers() {
   );
 }
 
-function RoleField({ role, onChange }: { role: string; onChange: (role: string) => void }) {
+function RoleField({ role, tenant, onChange }: { role: string; tenant?: boolean; onChange: (role: string) => void }) {
   return (
     <Field label="Role" hint={ROLES.find((r) => r.value === role)?.can}>
       <select className="input" value={role} onChange={(e) => onChange(e.target.value)}>
-        {ROLES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        {ROLES.filter(({ value }) => !tenant || value !== 'super_admin').map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
       </select>
     </Field>
   );
@@ -152,6 +154,7 @@ function CreateAdminDialog({ options, onClose, onDone }: { options: LoginOptions
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState('admin');
+  const [tenantId, setTenantId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -160,7 +163,7 @@ function CreateAdminDialog({ options, onClose, onDone }: { options: LoginOptions
     setSaving(true);
     setError('');
     try {
-      await api.createAdminUser({ email, password: password || undefined, displayName, role });
+      await api.createAdminUser({ email, password: password || undefined, displayName, role, tenantId: tenantId || undefined });
       onDone();
     } catch (err) {
       setError(errorText(err, 'The admin was not added'));
@@ -191,7 +194,16 @@ function CreateAdminDialog({ options, onClose, onDone }: { options: LoginOptions
             <input className="input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={MIN_PASSWORD} required={!options.google} />
           </Field>
         )}
-        <RoleField role={role} onChange={setRole} />
+        <TenantField
+          value={tenantId}
+          onChange={(id) => {
+            setTenantId(id);
+            if (id && role === 'super_admin') setRole('admin');
+          }}
+          none="None, they run this service"
+          hint="An admin of a tenant sees only its projects. It cannot be changed later"
+        />
+        <RoleField role={role} tenant={Boolean(tenantId)} onChange={setRole} />
         <DialogActions>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Adding…' : 'Add admin'}</button>
@@ -244,7 +256,7 @@ function EditAdminDialog({ admin, onClose, onDone, onChangePassword }: {
         <Field label="Name" required>
           <input className="input" value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} required />
         </Field>
-        <RoleField role={form.role} onChange={(role) => setForm({ ...form, role })} />
+        <RoleField role={form.role} tenant={Boolean(admin.tenantId)} onChange={(role) => setForm({ ...form, role })} />
         <Toggle label="Can sign in" checked={form.enabled} onChange={(enabled) => setForm({ ...form, enabled })} />
         <DialogActions>
           {onChangePassword && <button type="button" className="btn mr-auto" onClick={onChangePassword}>Change password</button>}

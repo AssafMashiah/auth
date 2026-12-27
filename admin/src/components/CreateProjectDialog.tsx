@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { TenantField } from './TenantField';
 import { api } from '../lib/api';
 import { lines } from '../lib/ui-logic';
 import { errorText } from './feedback';
@@ -9,6 +10,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
   const [description, setDescription] = useState('');
   const [environment, setEnvironment] = useState('production');
   const [siteUrl, setSiteUrl] = useState('');
+  const [tenantId, setTenantId] = useState('');
   const [redirectUrls, setRedirectUrls] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -24,6 +26,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
         description,
         environment,
         siteUrl: siteUrl.trim() || undefined,
+        tenantId: tenantId || undefined,
         redirectUrls: urls.length > 0 ? urls : undefined,
       });
       onCreated(response.data.id);
@@ -61,6 +64,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
             <option value="development">Development</option>
           </select>
         </Field>
+        <TenantField value={tenantId} onChange={setTenantId} none="The service itself" hint="Whose project it is. It cannot be changed later" />
         <Field label="Site URL" hint="Used in the links of the emails the project sends">
           <input className="input" type="url" value={siteUrl} onChange={(e) => setSiteUrl(e.target.value)} placeholder="https://myapp.com" />
         </Field>

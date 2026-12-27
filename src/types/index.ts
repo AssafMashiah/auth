@@ -105,6 +105,15 @@ export interface EmailTemplate {
 }
 
 // Project types
+/** A customer of the service, with projects and admins of its own. */
+export interface Tenant {
+  id: string;
+  name: string;
+  enabled: boolean;
+  maxProjects: number;
+  createdAt: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -122,6 +131,7 @@ export interface Project {
   createdAt: string;
   updatedAt: string;
   createdBy: string | null;
+  tenantId: string | null;
 }
 
 export interface CreateProjectData {
@@ -134,6 +144,7 @@ export interface CreateProjectData {
   redirectUrls?: string[];
   webOrigins?: string[];
   createdBy?: string;
+  tenantId?: string;
 }
 
 // OAuth Provider types
@@ -225,6 +236,7 @@ export interface AdminUser {
   mfaEnabled: boolean;
   mfaSecret: string | null;
   googleSub: string | null;
+  tenantId: string | null;
   createdAt: string;
   updatedAt: string;
   lastLoginAt: string | null;
@@ -395,5 +407,6 @@ export type Variables = {
   project: Project;
   jwtPayload: JWTPayload;
   admin: AdminUser;
+  tenant?: Tenant; // Set when the admin belongs to a customer
   apiToken?: Omit<AdminApiToken, 'tokenHash'>; // Set when the call came with an API token
 };

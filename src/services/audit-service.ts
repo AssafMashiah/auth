@@ -1,6 +1,6 @@
 import { drizzle } from 'drizzle-orm/d1';
-import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
-import { auditLogs } from '../db/schema';
+import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { auditLogs, projects } from '../db/schema';
 import type { Env, CreateAuditLogData, AuditLog } from '../types';
 import { getTimestamp } from '../utils/helpers';
 
@@ -38,6 +38,8 @@ export class AuditService {
     env: Env,
     filters?: {
       projectId?: string;
+      /** Only what happened in the projects of this tenant. */
+      tenantId?: string;
       eventType?: string;
       adminUserId?: string;
       userId?: string;
@@ -55,6 +57,9 @@ export class AuditService {
       .from(auditLogs)
       .where(and(
         filters?.projectId ? eq(auditLogs.projectId, filters.projectId) : undefined,
+        filters?.tenantId
+          ? inArray(auditLogs.projectId, db.select({ id: projects.id }).from(projects).where(eq(projects.tenantId, filters.tenantId)))
+          : undefined,
         filters?.eventType ? eq(auditLogs.eventType, filters.eventType as typeof auditLogs.$inferSelect.eventType) : undefined,
         filters?.adminUserId ? eq(auditLogs.adminUserId, filters.adminUserId) : undefined,
         filters?.userId ? eq(auditLogs.userId, filters.userId) : undefined,

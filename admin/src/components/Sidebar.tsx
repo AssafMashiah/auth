@@ -1,7 +1,7 @@
-import { ChevronDown, Code2, Folder, KeyRound, LogOut, Plus, ScrollText, Settings, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { Building2, ChevronDown, Code2, Folder, KeyRound, LogOut, Plus, ScrollText, Settings, ShieldCheck, type LucideIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { may, type StoredAdmin } from '../lib/session';
+import { may, mayOnService, type StoredAdmin } from '../lib/session';
 import type { Project } from '../lib/shell';
 import { humanize, initials, matchProjects, projectPath, type Role } from '../lib/ui-logic';
 import { Brand, cn } from './ui';
@@ -10,16 +10,27 @@ const OPEN_KEY = 'auth-projects-open';
 /** With more projects than this, the list gets a search box. */
 const SEARCH_FROM = 8;
 
-interface Place { to: string; label: string; short: string; icon: LucideIcon; needs?: Role }
+interface Place {
+  to: string;
+  label: string;
+  short: string;
+  icon: LucideIcon;
+  needs?: Role;
+  /** About the whole service, so not for an admin of a tenant. */
+  service?: boolean;
+}
+
+export const maySee = ({ needs, service }: Place) => (service ? mayOnService : may)(needs);
 
 export const PLACES: Place[] = [
-  { to: '/dashboard/admin-users', label: 'Admins', short: 'Admins', icon: ShieldCheck, needs: 'super_admin' },
+  { to: '/dashboard/tenants', label: 'Tenants', short: 'Tenants', icon: Building2, needs: 'super_admin', service: true },
+  { to: '/dashboard/admin-users', label: 'Admins', short: 'Admins', icon: ShieldCheck, needs: 'super_admin', service: true },
   { to: '/dashboard/audit-logs', label: 'Audit log', short: 'Log', icon: ScrollText, needs: 'admin' },
   { to: '/dashboard/api-tokens', label: 'API tokens', short: 'Tokens', icon: KeyRound },
   { to: '/dashboard/api-docs', label: 'API docs', short: 'API', icon: Code2 },
 ];
 
-export const SETTINGS: Place = { to: '/dashboard/settings', label: 'Settings', short: 'Settings', icon: Settings, needs: 'admin' };
+export const SETTINGS: Place = { to: '/dashboard/settings', label: 'Settings', short: 'Settings', icon: Settings, needs: 'admin', service: true };
 
 const row = 'flex w-full items-center gap-3 rounded px-3 py-2 text-left text-sm transition-colors';
 const quiet = 'text-muted hover:bg-fg-soft hover:text-fg';
@@ -99,7 +110,7 @@ export function Sidebar({ projects, loading, admin, onCreateProject, onLogout }:
           )}
         </div>
 
-        {PLACES.filter((place) => may(place.needs)).map(({ to, label, icon: Icon }) => (
+        {PLACES.filter(maySee).map(({ to, label, icon: Icon }) => (
           <NavLink key={to} to={to} className={({ isActive }) => cn(row, isActive ? current : quiet)}>
             <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
             {label}
@@ -108,7 +119,7 @@ export function Sidebar({ projects, loading, admin, onCreateProject, onLogout }:
       </nav>
 
       <div className="mt-3 space-y-3">
-        {may(SETTINGS.needs) && (
+        {maySee(SETTINGS) && (
           <NavLink to={SETTINGS.to} className={({ isActive }) => cn(row, isActive ? current : quiet)}>
             <Settings className="h-[18px] w-[18px] shrink-0" aria-hidden />
             Settings
@@ -120,7 +131,7 @@ export function Sidebar({ projects, loading, admin, onCreateProject, onLogout }:
           </span>
           <div className="min-w-0 flex-1" title={admin.email}>
             <p className="truncate text-sm font-medium">{name}</p>
-            {admin.role && <p className="truncate text-[11px] text-muted">{humanize(admin.role)}</p>}
+            {admin.role && <p className="truncate text-[11px] text-muted">{admin.tenant ? `${admin.tenant.name}, ` : ''}{humanize(admin.role)}</p>}
           </div>
           <button type="button" onClick={onLogout} aria-label="Sign out" title="Sign out" className="btn btn-ghost btn-sm w-8 px-0">
             <LogOut className="h-4 w-4" aria-hidden />

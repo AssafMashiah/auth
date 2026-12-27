@@ -450,6 +450,14 @@ export const ROUTE_TOOLS: RouteTool[] = [
     }),
   },
   {
+    name: 'list_tenants',
+    title: 'List tenants',
+    description: 'The customers of the service, with how many projects and admins each one has. Needs a super admin.',
+    method: 'GET',
+    path: '/api/admin/tenants',
+    input: z.strictObject({}),
+  },
+  {
     name: 'list_admin_users',
     title: 'List admins',
     description: 'Who can manage the service, and with which role. Needs a super admin.',
@@ -627,6 +635,8 @@ export const ROUTES_WITHOUT_TOOL: RouteWithoutTool[] = [
   { method: 'POST', path: '/api/admin/cli/approve', reason: BROWSER_ONLY },
   { method: 'POST', path: '/api/admin/cli/token', reason: 'Signs the CLI in. The MCP has its own credential.' },
   { method: 'POST', path: '/api/admin/projects/:id/jwt-secret/reveal', reason: BROWSER_ONLY },
+  { method: 'POST', path: '/api/admin/tenants', reason: BROWSER_ONLY },
+  { method: 'PUT', path: '/api/admin/tenants/:id', reason: BROWSER_ONLY },
   { method: 'POST', path: '/api/admin/users', reason: BROWSER_ONLY },
   { method: 'PUT', path: '/api/admin/users/:id', reason: BROWSER_ONLY },
   { method: 'POST', path: '/api/admin/users/:id/change-password', reason: BROWSER_ONLY },

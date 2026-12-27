@@ -198,6 +198,9 @@ The pictures show made-up projects and people.
 | Admin | Edit projects and their users, and read the settings and the audit log |
 | Viewer | Read the projects and their users |
 
+A customer gets a **tenant**: a group of projects with admins of its own, who see nothing else. See
+[docs/TENANTS.md](docs/TENANTS.md).
+
 Admins sign in with Google, with a password, or with either one. Setup is in
 [docs/ADMIN-GOOGLE-LOGIN.md](docs/ADMIN-GOOGLE-LOGIN.md).
 

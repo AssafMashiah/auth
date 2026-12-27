@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { api } from './lib/api';
-import { may } from "./lib/session";
+import { mayOnService } from "./lib/session";
 import type { Theme } from './lib/shell';
 import { pendingCliLogin } from './lib/cli-login';
 
@@ -19,6 +19,7 @@ import AuditLogs from './pages/AuditLogs';
 import ApiDocs from './pages/ApiDocs';
 import ApiTokens from './pages/ApiTokens';
 import Settings from './pages/Settings';
+import Tenants from './pages/Tenants';
 
 function AppRoutes() {
   const navigate = useNavigate();
@@ -45,7 +46,7 @@ function AppRoutes() {
   useEffect(() => {
     const loadTheme = async () => {
       // Signed out, or a role that the API does not show the settings to: like the device.
-      if (!isAuthenticated || !may("admin")) {
+      if (!isAuthenticated || !mayOnService("admin")) {
         applyTheme("system");
         setTheme("system");
         return;
@@ -131,6 +132,7 @@ function AppRoutes() {
         <Route index element={<Navigate to="/dashboard/projects" replace />} />
         <Route path="projects" element={<Projects />} />
         <Route path="projects/:id/:tab?" element={<ProjectDetail />} />
+        <Route path="tenants" element={<Tenants />} />
         <Route path="admin-users" element={<AdminUsers />} />
         <Route path="audit-logs" element={<AuditLogs />} />
         <Route path="api-tokens" element={<ApiTokens />} />

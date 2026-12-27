@@ -36,6 +36,17 @@ describe('authctl setup', () => {
     expect(everything).not.toContain(f.shell.AUTHCTL_TOKEN);
   });
 
+  it('lets an admin of a tenant make a project with a provider, in their tenant', async () => {
+    await f.admin('ann', 'admin');
+    f.sqlite.exec(`INSERT INTO tenants (id, name) VALUES ('acme', 'Acme'); UPDATE admin_users SET tenant_id = 'acme' WHERE id = 'ann'`);
+    f.shell.AUTHCTL_TOKEN = await f.token('ann');
+    app({ next: '16' });
+    const result = await setup(['--name', 'my-app', '--site-url', 'https://my.app', '--provider', 'google', '--client-id', 'gid', '--client-secret-stdin', '--json'], { input: 'hush' });
+    expect(result.err).toBe('');
+    expect(await project()).toMatchObject({ tenantId: 'acme', siteUrl: 'https://my.app' });
+    expect((await f.cli(['whoami'])).out).toContain('Acme');
+  });
+
   it('changes nothing the second time', async () => {
     app({ next: '16' });
     await setup(['--name', 'my-app', '--site-url', 'https://my.app']);
